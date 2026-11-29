@@ -488,9 +488,9 @@ object JarvisPhoneTools {
                 }
             }
         }
-        val panel = Intent(Settings.Panel.ACTION_BLUETOOTH)
+        val panel = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
         return if (openIntent(context, panel)) {
-            "Android does not let apps switch Bluetooth directly, Sir — I opened the Bluetooth panel for you."
+            "Android does not let apps switch Bluetooth directly, Sir — I opened the Bluetooth settings for you."
         } else {
             "Sorry, Sir — I could not open the Bluetooth settings."
         }

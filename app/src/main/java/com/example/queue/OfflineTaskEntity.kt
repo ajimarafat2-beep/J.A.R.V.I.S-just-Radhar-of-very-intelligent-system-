@@ -193,10 +193,10 @@ object ChatMessageJson {
         .add(KotlinJsonAdapterFactory())
         .build()
 
-    private val linksAdapter = moshi.adapter(
+    private val linksAdapter = moshi.adapter<List<StoredGroundingLink>>(
         Types.newParameterizedType(List::class.java, StoredGroundingLink::class.java)
     )
-    private val stepsAdapter = moshi.adapter(
+    private val stepsAdapter = moshi.adapter<List<String>>(
         Types.newParameterizedType(List::class.java, String::class.java)
     )
 

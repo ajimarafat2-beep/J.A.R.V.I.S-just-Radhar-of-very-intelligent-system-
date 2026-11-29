@@ -48,12 +48,12 @@ object JarvisBackgroundWork {
     const val KEY_TASK = "task"
     const val TASK_MORNING_BRIEFING = "morning_briefing"
 
-    private const val PREFS_BACKGROUND = "jarvis_background"
-    private const val KEY_DUE_ITEMS = "due_items"
-    private const val KEY_DUE_AT = "due_at"
-    private const val KEY_DUE_TASK = "due_task"
-    private const val CHANNEL_ROUTINES = "jarvis_routines"
-    private const val NOTIF_ROUTINE_ID = 3101
+    const val PREFS_BACKGROUND = "jarvis_background"
+    const val KEY_DUE_ITEMS = "due_items"
+    const val KEY_DUE_AT = "due_at"
+    const val KEY_DUE_TASK = "due_task"
+    const val CHANNEL_ROUTINES = "jarvis_routines"
+    const val NOTIF_ROUTINE_ID = 3101
 
     @JvmStatic
     fun enqueuePendingTasks(context: Context) {
@@ -150,11 +150,11 @@ class JarvisRoutineWorker(
 
     private fun storeDue(context: Context, due: List<String>, task: String) {
         runCatching {
-            context.getSharedPreferences(PREFS_BACKGROUND, Context.MODE_PRIVATE)
+            context.getSharedPreferences(JarvisBackgroundWork.PREFS_BACKGROUND, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_DUE_ITEMS, due.joinToString("\n"))
-                .putLong(KEY_DUE_AT, System.currentTimeMillis())
-                .putString(KEY_DUE_TASK, task)
+                .putString(JarvisBackgroundWork.KEY_DUE_ITEMS, due.joinToString("\n"))
+                .putLong(JarvisBackgroundWork.KEY_DUE_AT, System.currentTimeMillis())
+                .putString(JarvisBackgroundWork.KEY_DUE_TASK, task)
                 .apply()
         }
     }
@@ -168,7 +168,7 @@ class JarvisRoutineWorker(
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val channel = NotificationChannel(
-                    CHANNEL_ROUTINES,
+                    JarvisBackgroundWork.CHANNEL_ROUTINES,
                     "Jarvis routines",
                     NotificationManager.IMPORTANCE_DEFAULT
                 )
@@ -189,14 +189,14 @@ class JarvisRoutineWorker(
                 context, 0, openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val notification = Notification.Builder(context, CHANNEL_ROUTINES)
+            val notification = Notification.Builder(context, JarvisBackgroundWork.CHANNEL_ROUTINES)
                 .setContentTitle("J.A.R.V.I.S")
                 .setContentText(text)
                 .setSmallIcon(context.applicationInfo.icon)
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .build()
-            nm.notify(NOTIF_ROUTINE_ID, notification)
+            nm.notify(JarvisBackgroundWork.NOTIF_ROUTINE_ID, notification)
         }
     }
 }

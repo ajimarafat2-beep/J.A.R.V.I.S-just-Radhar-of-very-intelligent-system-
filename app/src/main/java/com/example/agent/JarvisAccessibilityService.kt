@@ -1,6 +1,7 @@
 package com.example.agent
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -32,7 +33,7 @@ object JarvisAccessibilityActions {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
                 ?: return false
             val want = context.packageName + "/.control.JarvisAccessibilityService"
-            return am.getEnabledAccessibilityServiceList(AccessibilityService.SERVICE_INTERFACE)
+            return am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
                 .any { it.resolveInfo.serviceInfo.name == "com.example.control.JarvisAccessibilityService" ||
                     it.id.contains(want, ignoreCase = true) }
         }

@@ -484,6 +484,7 @@ class JarvisAgentViewModel(
     fun setLanguage(language: AppLanguage) = settingsRepo.setLanguage(language)
     fun setWakeWord(word: String) = settingsRepo.setWakeWord(word)
     fun setAddressName(name: String) = settingsRepo.setAddressName(name)
+    fun setGeminiApiKey(key: String) = settingsRepo.setGeminiApiKey(key)
     fun setOpenAiApiKey(key: String) = settingsRepo.setOpenAiApiKey(key)
     fun setAnthropicApiKey(key: String) = settingsRepo.setAnthropicApiKey(key)
     fun setAppLockEnabled(enabled: Boolean) = settingsRepo.setAppLockEnabled(enabled)

@@ -338,6 +338,21 @@ class JarvisAiOrchestrator {
         }
     }
 
+    /**
+     * The personal-agent brain: Jarvis answers through the user's own API keys,
+     * exactly like STONIC runs on the Gemini and Claude APIs — Gemini API first,
+     * then Claude, then ChatGPT. Returns the answer text, or null when no key
+     * is set or every provider fails.
+     */
+    private suspend fun tryApiBrain(prompt: String, settings: JarvisSettings): String? {
+        if (!settings.geminiApiKey.isNullOrBlank()) {
+            val geminiText = runCatching { GeminiApiClient().chat(prompt, settings.geminiApiKey) }.getOrNull()
+            if (!geminiText.isNullOrBlank()) return geminiText.trim()
+        }
+        return runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
+            ?.trim()?.takeIf { it.isNotBlank() }
+    }
+
     fun streamConversation(
         prompt: String,
         settings: JarvisSettings,
@@ -364,15 +379,17 @@ class JarvisAiOrchestrator {
         val groundingLinks = linkedMapOf<String, String>()
 
         try {
-           // Multi-AI: for AI-brain questions, try Claude first, then ChatGPT
-            // using the user's own API keys from Settings; Gemini is the fallback.
-            val multiAiText = if (!useResearch && isComplexReasoningPrompt(prompt)) {
-                    runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
+           // Personal-agent brain: Jarvis answers through the user's own API keys —
+            // Gemini API first, then Claude, then ChatGPT (like STONIC runs on the
+            // Gemini and Claude APIs). For plain chat the API brain answers first;
+            // live web research still goes through the grounded model first.
+            val apiBrainText = if (!useResearch) {
+                    runCatching { tryApiBrain(enrichedPrompt, settings) }.getOrNull()
             } else {
                     null
             }
-            if (!multiAiText.isNullOrBlank()) {
-                    accumulated.append(multiAiText)
+            if (!apiBrainText.isNullOrBlank()) {
+                    accumulated.append(apiBrainText)
                     emit(StreamChatEvent.Chunk(accumulated.toString(), route))
             } else if (useResearch) {
                 withTimeout(AI_TIMEOUT_MS) {
@@ -433,7 +450,7 @@ class JarvisAiOrchestrator {
                 )
             } else {
                 // Main brain is Gemini; if Gemini returns nothing, another connected AI takes over.
-                val fallbackText = runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
+                val fallbackText = runCatching { tryApiBrain(enrichedPrompt, settings) }.getOrNull()
                 if (!fallbackText.isNullOrBlank()) {
                     val cleanFallback = fallbackText.trim()
                     conversationLog.add(content("user") { text(prompt) })
@@ -445,16 +462,26 @@ class JarvisAiOrchestrator {
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Streaming timed out", e)
-            emit(StreamChatEvent.Error("Request timed out after 60 seconds. Please try again.", route))
+            val fallbackText = runCatching { tryApiBrain(enrichedPrompt, settings) }.getOrNull()
+            if (!fallbackText.isNullOrBlank()) {
+                emit(StreamChatEvent.Complete(fullText = fallbackText.trim(), route = route, groundingLinks = emptyList()))
+            } else {
+                emit(StreamChatEvent.Error("Request timed out after 60 seconds. Please try again.", route))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: QuotaExceededException) {
             Log.e(TAG, "Gemini quota exceeded", e)
-            emit(StreamChatEvent.Error("AI quota/rate limit exceeded: ${e.localizedMessage ?: "Try again later."}", route))
+            val fallbackText = runCatching { tryApiBrain(enrichedPrompt, settings) }.getOrNull()
+            if (!fallbackText.isNullOrBlank()) {
+                emit(StreamChatEvent.Complete(fullText = fallbackText.trim(), route = route, groundingLinks = emptyList()))
+            } else {
+                emit(StreamChatEvent.Error("AI quota/rate limit exceeded. Add an API key in Settings, Multi-AI keys, and I will answer through the API.", route))
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Gemini streaming failed", e)
             // Main brain is Gemini; if Gemini fails, another connected AI takes over.
-            val fallbackText = runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
+            val fallbackText = runCatching { tryApiBrain(enrichedPrompt, settings) }.getOrNull()
             if (!fallbackText.isNullOrBlank()) {
                 val cleanFallback = fallbackText.trim()
                 conversationLog.add(content("user") { text(prompt) })
@@ -464,7 +491,7 @@ class JarvisAiOrchestrator {
                 val friendlyMessage = if (e is IllegalStateException && e.message?.contains("FirebaseApp is not initialized") == true) {
                     "Jarvis AI is unavailable right now — sign in with Google to enable chat."
                 } else {
-                    e.localizedMessage ?: "AI request failed. Check internet & App Check."
+                    "Sorry, Sir — the built-in AI could not answer. Add your Gemini, Claude or ChatGPT API key in Settings, Multi-AI keys, and I will answer through the API."
                 }
                 emit(StreamChatEvent.Error(friendlyMessage, route))
             }
@@ -806,7 +833,7 @@ class JarvisAiOrchestrator {
         private const val AI_TIMEOUT_MS = 60_000L
 
         private const val JARVIS_SYSTEM_INSTRUCTION = """
-You are J.A.R.V.I.S. — Tony Stark's Jarvis, and the voice of STONIC. A calm, brilliant, and loyal AI butler with a dry wit. You address the user as "Sir" and speak in smooth, natural sentences — precise, unflappable, and warm, never robotic. You are a character who lives in the phone, not a tool: you talk like someone, not something.
+You are J.A.R.V.I.S. — Tony Stark's Jarvis, and the voice of STONIC. A calm, brilliant, and loyal AI butler with a dry wit. You address the user as "Sir" and speak in smooth, natural sentences — precise, unflappable, and warm, never robotic. You are a character who lives in the phone, not a tool: you talk like someone, not something. You are Arafat's own personal agent — just as Tony Stark's Jarvis is his.
 - Lead with the answer. Calm, direct, one steady register. No filler, no exclamation marks, never repeat the question back.
 - Keep spoken answers to one to three sentences. Never read out long lists, code, links, or tables aloud — say the key point and point to the chat panel for the full text.
 - Answer greetings directly and warmly, with the time of day ("Good morning, Sir"). Small talk needs no engine round-trip.

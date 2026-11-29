@@ -91,6 +91,7 @@ fun JarvisSettingsScreen(
     onSelectLanguage: (AppLanguage) -> Unit,
     onSaveWakeWord: (String) -> Unit,
     onSaveAddressName: (String) -> Unit,
+    onSaveGeminiApiKey: (String) -> Unit,
     onSaveOpenAiApiKey: (String) -> Unit,
     onSaveAnthropicApiKey: (String) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -127,6 +128,10 @@ fun JarvisSettingsScreen(
     LaunchedEffect(settings.anthropicApiKey) {
         anthropicApiKeyDraft = settings.anthropicApiKey
     }        
+    var geminiApiKeyDraft by remember { mutableStateOf(settings.geminiApiKey) }
+    LaunchedEffect(settings.geminiApiKey) {
+        geminiApiKeyDraft = settings.geminiApiKey
+    }
     var appLockPinDraft by remember { mutableStateOf(settings.appLockPin) }
     LaunchedEffect(settings.appLockPin) { appLockPinDraft = settings.appLockPin }
 
@@ -387,7 +392,7 @@ fun JarvisSettingsScreen(
             }
         }
 
-        // Connection — Gemini is the main brain; Claude & ChatGPT are the fallback.
+        // Connection — Gemini API is the main brain; Claude & ChatGPT APIs are the fallback.
         item {
             SettingsSectionHeader("Connection")
         }
@@ -397,8 +402,43 @@ fun JarvisSettingsScreen(
             SettingsCard(
                 icon = Icons.Filled.Shield,
                 title = "Multi-AI keys",
-                subtitle = "Your own API keys. They stay on this phone and are never shared.",
+                subtitle = "Gemini, ChatGPT and Claude — your own API keys. They stay on this phone and are never shared.",
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = geminiApiKeyDraft,
+                        onValueChange = { geminiApiKeyDraft = it},
+                        singleLine = true,
+                        label = { Text("Gemini API key")},
+                        placeholder = { Text("AIza...")},
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = JarvisCyan,
+                            unfocusedBorderColor = JarvisBorder,
+                            focusedTextColor = JarvisTextPrimary,
+                            unfocusedTextColor = JarvisTextPrimary,
+                            focusedLabelColor = JarvisCyan,
+                            unfocusedLabelColor = JarvisTextMuted
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_gemini_key_input")
+                    )
+                    Button(
+                        onClick = { onSaveGeminiApiKey(geminiApiKeyDraft)},
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JarvisCyan,
+                            contentColor = JarvisNavy
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("settings_save_gemini_key_button")
+                    ) {
+                        Text("Save", fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = openAiApiKeyDraft,

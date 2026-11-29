@@ -1030,6 +1030,7 @@ private fun JarvisWorkspaceApp(
                     onSelectLanguage = agentViewModel::setLanguage,
                     onSaveWakeWord = agentViewModel::setWakeWord,
                     onSaveAddressName = agentViewModel::setAddressName,
+                    onSaveGeminiApiKey = agentViewModel::setGeminiApiKey,
                     onSaveOpenAiApiKey = agentViewModel::setOpenAiApiKey,
                     onSaveAnthropicApiKey = agentViewModel::setAnthropicApiKey,
                     onToggleWakeWord = agentViewModel::toggleWakeWord,

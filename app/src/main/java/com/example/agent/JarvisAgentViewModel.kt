@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -26,8 +27,13 @@ import com.example.data.CreationMediaType
 import com.example.data.JarvisCreationsRepository
 import com.example.nlp.LocalNlpEngine
 import com.example.permissions.PermissionHelper
+import com.example.queue.ChatMessageEntity
+import com.example.queue.ChatMessageJson
+import com.example.queue.JarvisLocalDatabase
 import com.example.queue.OfflineTaskEntity
 import com.example.queue.OfflineTaskManager
+import com.example.queue.ReminderEntity
+import com.example.queue.TaskStatus
 import com.example.queue.TaskType
 import com.example.security.JarvisSecurityEngine
 import com.example.security.JarvisShieldStateHolder
@@ -47,9 +53,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 class JarvisAgentViewModel(
@@ -63,6 +74,18 @@ class JarvisAgentViewModel(
 
     private val appContext = application.applicationContext
     private val settingsRepo = JarvisSettingsRepository(appContext)
+    private val localDatabase = JarvisLocalDatabase.getInstance(appContext)
+    private val chatDao = localDatabase.chatMessageDao()
+    private val reminderDao = localDatabase.reminderDao()
+    private val memoryStore = MemoryStore(appContext)
+    private val routineEngine = RoutineEngine(appContext)
+    // Slice B private prefs (morning-briefing choice + current conversation).
+    // Slice C owns the Settings toggle; it reads the same choice through
+    // setMorningBriefingEnabled() / morningBriefingEnabled in uiState.
+    private val sliceBPrefs = appContext.getSharedPreferences("jarvis_slice_b_prefs", Context.MODE_PRIVATE)
+    private var currentConversationId: String =
+        sliceBPrefs.getString(KEY_CURRENT_CONVERSATION, null) ?: UUID.randomUUID().toString()
+    private var sessionStartMillis: Long = 0L
     private val bluetoothManager = JarvisBluetoothManager(appContext)
     private val wifiManager = JarvisWifiManager(appContext)
     private val connector = UniversalConnector(appContext)
@@ -202,6 +225,7 @@ class JarvisAgentViewModel(
                     engineRoute = AiEngineRoute.GEMINI_CONVERSATION
                 )
                 _uiState.update { it.copy(messages = it.messages + msg) }
+                persistMessage(msg)
                 if (shouldSpeakReply()) {
                     voiceEngine?.speak(msg.text, settingsRepo.settings.value)
                 }
@@ -223,6 +247,23 @@ class JarvisAgentViewModel(
         // wake-word listener when it is enabled.
         bindVoiceService()
         observeAllStreams()
+        loadLatestConversation()
+        observeChatHistory()
+        // P2-13 / background hook: if the queue holds pending tasks, ask the
+        // background worker (Slice C) to run them; local flush is the fallback.
+        viewModelScope.launch(Dispatchers.IO) {
+            val pending = taskManager.tasks.first()
+                .count { it.status == TaskStatus.PENDING_NETWORK || it.status == TaskStatus.RUNNING }
+            if (pending > 0) enqueuePendingTasksInBackground()
+        }
+        // P2-13: morning briefing defaults ON — (re)schedule the daily run.
+        viewModelScope.launch(Dispatchers.IO) {
+            if (sliceBPrefs.getBoolean(KEY_MORNING_BRIEFING, true)) {
+                val hour = sliceBPrefs.getInt(KEY_MORNING_BRIEFING_HOUR, 8)
+                val minute = sliceBPrefs.getInt(KEY_MORNING_BRIEFING_MINUTE, 0)
+                tryScheduleDailyBackgroundWork(hour, minute, "morning_briefing")
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val apps = connector.listInstalledApps()
             val websites = connector.getConnectedWebsites()
@@ -513,7 +554,521 @@ class JarvisAgentViewModel(
     fun startNewChat() {
         voiceEngine?.stopLiveVoiceSession()
         aiOrchestrator.resetConversationMemory()
-        _uiState.update { it.copy(messages = emptyList(), isProcessing = false) }
+        // B30: a new conversation id — the old conversation stays saved in
+        // history and can be reopened from the chat list.
+        currentConversationId = UUID.randomUUID().toString()
+        sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, currentConversationId).apply()
+        _uiState.update {
+            it.copy(messages = emptyList(), isProcessing = false, currentConversationId = currentConversationId)
+        }
+    }
+
+    // ---- B30: chat persistence (Room, on this phone only) ----
+
+    private fun observeChatHistory() {
+        viewModelScope.launch { chatDao.observeConversations().collect { list -> _uiState.update { it.copy(conversations = list) } } }
+        viewModelScope.launch { reminderDao.observeAllReminders().collect { list -> _uiState.update { it.copy(reminders = list) } } }
+        viewModelScope.launch { memoryStore.memories.collect { list -> _uiState.update { it.copy(savedMemories = list) } } }
+        viewModelScope.launch {
+            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
+        }
+        _uiState.update {
+            it.copy(
+                currentConversationId = currentConversationId,
+                morningBriefingEnabled = sliceBPrefs.getBoolean(KEY_MORNING_BRIEFING, true)
+            )
+        }
+    }
+
+    /** On start, load the latest conversation so the chat survives restarts. */
+    private fun loadLatestConversation() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val latestId = runCatching { chatDao.getLatestConversationId() }.getOrNull()
+            if (!latestId.isNullOrBlank()) {
+                currentConversationId = latestId
+                sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, latestId).apply()
+                loadConversation(latestId)
+            } else {
+                _uiState.update { it.copy(currentConversationId = currentConversationId) }
+            }
+        }
+    }
+
+    fun loadConversation(conversationId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val entities = runCatching { chatDao.getMessagesByConversation(conversationId) }.getOrDefault(emptyList())
+            val messages = entities.map { entity ->
+                AgentMessage(
+                    id = entity.id,
+                    sender = if (entity.sender == MessageSender.USER.name) MessageSender.USER else MessageSender.ASSISTANT,
+                    text = entity.text,
+                    timestampMillis = entity.timestampMillis,
+                    engineRoute = runCatching { AiEngineRoute.valueOf(entity.engineRoute) }.getOrDefault(AiEngineRoute.GEMINI_CONVERSATION),
+                    groundingLinks = ChatMessageJson.decodeLinks(entity.groundingLinksJson),
+                    agentSteps = ChatMessageJson.decodeSteps(entity.agentStepsJson),
+                    isStreaming = false,
+                    isError = entity.isError
+                )
+            }
+            currentConversationId = conversationId
+            sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, conversationId).apply()
+            _uiState.update {
+                it.copy(messages = messages, isProcessing = false, currentConversationId = conversationId)
+            }
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            chatDao.deleteConversation(conversationId)
+            if (conversationId == currentConversationId) {
+                // Deleting the open chat starts a fresh one; history keeps the rest.
+                currentConversationId = UUID.randomUUID().toString()
+                sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, currentConversationId).apply()
+                _uiState.update {
+                    it.copy(messages = emptyList(), isProcessing = false, currentConversationId = currentConversationId)
+                }
+            }
+        }
+    }
+
+    /** Upsert one message into Room. Streaming updates overwrite the same id. */
+    private fun persistMessage(message: AgentMessage) {
+        val conversationId = currentConversationId
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                chatDao.upsert(
+                    ChatMessageEntity(
+                        id = message.id,
+                        conversationId = conversationId,
+                        sender = message.sender.name,
+                        text = message.text,
+                        timestampMillis = message.timestampMillis,
+                        engineRoute = message.engineRoute.name,
+                        isError = message.isError,
+                        groundingLinksJson = ChatMessageJson.encodeLinks(message.groundingLinks),
+                        agentStepsJson = ChatMessageJson.encodeSteps(message.agentSteps)
+                    )
+                )
+            }
+        }
+    }
+
+    // ---- B20: regenerate / retry / feedback ----
+
+    /** Regenerate: resend the last user message, dropping its old reply. */
+    fun regenerateLastReply() {
+        val messages = _uiState.value.messages
+        val lastUserIndex = messages.indexOfLast { it.sender == MessageSender.USER }
+        if (lastUserIndex < 0) return
+        val lastUserText = messages[lastUserIndex].text
+        val lastUserTime = messages[lastUserIndex].timestampMillis
+        stopGeneration()
+        viewModelScope.launch(Dispatchers.IO) {
+            chatDao.deleteMessagesAfter(currentConversationId, lastUserTime)
+        }
+        _uiState.update { it.copy(messages = it.messages.subList(0, lastUserIndex + 1)) }
+        sendMessage(lastUserText)
+    }
+
+    /** Retry a failed (error) assistant message by resending its user prompt. */
+    fun retryMessage(messageId: String) {
+        val messages = _uiState.value.messages
+        val index = messages.indexOfFirst { it.id == messageId }
+        if (index < 0) return
+        val userIndex = (index downTo 0).firstOrNull { messages[it].sender == MessageSender.USER } ?: return
+        val userText = messages[userIndex].text
+        val userTime = messages[userIndex].timestampMillis
+        stopGeneration()
+        viewModelScope.launch(Dispatchers.IO) {
+            chatDao.deleteMessagesAfter(currentConversationId, userTime)
+        }
+        _uiState.update { it.copy(messages = it.messages.subList(0, userIndex + 1)) }
+        sendMessage(userText)
+    }
+
+    /** Thumbs up / down on an assistant message (kept in this session). */
+    fun setMessageFeedback(messageId: String, liked: Boolean) {
+        _uiState.update { state ->
+            state.copy(messageFeedback = state.messageFeedback + (messageId to liked))
+        }
+    }
+
+    // ---- P1-13: reminders / todos ----
+
+    fun addReminder(text: String, remindAtMillis: Long, isRecurring: Boolean = false): ReminderEntity? {
+        val clean = text.trim()
+        if (clean.isBlank()) return null
+        val entity = ReminderEntity(
+            id = UUID.randomUUID().toString(),
+            text = clean,
+            remindAtMillis = remindAtMillis,
+            isRecurring = isRecurring
+        )
+        viewModelScope.launch(Dispatchers.IO) { reminderDao.upsert(entity) }
+        return entity
+    }
+
+    fun completeReminder(id: String) {
+        viewModelScope.launch(Dispatchers.IO) { reminderDao.setCompleted(id, true) }
+    }
+
+    fun deleteReminder(id: String) {
+        viewModelScope.launch(Dispatchers.IO) { reminderDao.deleteReminderById(id) }
+    }
+
+    /** Reminders due by [upToMillis] — used by the morning briefing. */
+    suspend fun getDueReminders(upToMillis: Long = System.currentTimeMillis()): List<ReminderEntity> =
+        runCatching { reminderDao.getDueReminders(upToMillis) }.getOrDefault(emptyList())
+
+    // ---- P2-17: routines ----
+
+    fun saveRoutine(trigger: String, action: String, hourOfDay: Int, minute: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            routineEngine.saveRoutine(trigger, action, hourOfDay, minute)
+            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
+        }
+    }
+
+    fun setRoutineEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            routineEngine.setRoutineEnabled(id, enabled)
+            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
+        }
+    }
+
+    fun deleteRoutine(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            routineEngine.deleteRoutine(id)
+            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
+        }
+    }
+
+    /** Time-based routines due right now (called by Slice C's worker). */
+    fun checkDueRoutines(): List<String> = routineEngine.checkDue(appContext)
+
+    // ---- P1-15: today's news (existing research route, short summary) ----
+
+    fun refreshTodayNews() {
+        if (!taskManager.canExecuteOnlineNow()) return
+        if (_uiState.value.todayNewsSummary != null) return
+        viewModelScope.launch {
+            val settings = _uiState.value.settings
+            var summary: String? = null
+            runCatching {
+                aiOrchestrator.streamConversation(
+                    prompt = "আজকের প্রধান খবরগুলো সংক্ষেপে জানাও",
+                    settings = settings,
+                    forceResearch = true
+                ).collect { event ->
+                    if (event is StreamChatEvent.Complete) summary = event.fullText
+                }
+            }
+            summary?.takeIf { it.isNotBlank() }?.let { text ->
+                _uiState.update { it.copy(todayNewsSummary = text) }
+            }
+        }
+    }
+
+    // ---- P2-13: scheduled morning briefing hook (Slice C wires the toggle) ----
+
+    /**
+     * Enables/disables the daily morning briefing. Persists the choice and,
+     * when Slice C's [JarvisBackgroundWork] is present, schedules it through
+     * JarvisBackgroundWork.scheduleDaily(context, hour, minute, task).
+     */
+    fun setMorningBriefingEnabled(enabled: Boolean, hour: Int = 8, minute: Int = 0) {
+        sliceBPrefs.edit()
+            .putBoolean(KEY_MORNING_BRIEFING, enabled)
+            .putInt(KEY_MORNING_BRIEFING_HOUR, hour)
+            .putInt(KEY_MORNING_BRIEFING_MINUTE, minute)
+            .apply()
+        _uiState.update { it.copy(morningBriefingEnabled = enabled) }
+        if (enabled) {
+            tryScheduleDailyBackgroundWork(hour, minute, "morning_briefing")
+        }
+    }
+
+    /** Builds the morning briefing text: greeting + due reminders + news. */
+    suspend fun buildMorningBriefingText(): String {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val greeting = when (hour) {
+            in 5..11 -> "Good morning, Sir."
+            in 12..16 -> "Good afternoon, Sir."
+            in 17..20 -> "Good evening, Sir."
+            else -> "Good morning, Sir."
+        }
+        val lines = mutableListOf(greeting)
+        val due = getDueReminders(System.currentTimeMillis() + 12 * 60 * 60 * 1000L)
+        if (due.isNotEmpty()) {
+            lines.add("Reminders for you:")
+            due.forEach { lines.add("• ${it.text}") }
+        } else {
+            lines.add("No reminders due this morning.")
+        }
+        _uiState.value.todayNewsSummary?.takeIf { it.isNotBlank() }?.let { news ->
+            lines.add("Today's headlines in short: ${news.take(400)}")
+        }
+        wellbeingNudgeIfNeeded(batteryPct = -1, hour = hour, sessionMinutes = 0)?.let { lines.add(it) }
+        return lines.joinToString("\n")
+    }
+
+    /** Shows (and speaks, when voice replies are on) the morning briefing now. */
+    fun runMorningBriefingNow() {
+        viewModelScope.launch {
+            val text = buildMorningBriefingText()
+            _uiState.update { it.copy(morningBriefingText = text) }
+            appendAssistantMessage(text, AiEngineRoute.GEMINI_CONVERSATION)
+        }
+    }
+
+    // ---- Background hook (item 16): pending queue -> Slice C worker ----
+
+    /**
+     * When the queue holds pending tasks, ask the background worker to
+     * run them (JarvisBackgroundWork.enqueuePendingTasks, Slice C).
+     * Falls back to the local flush when that worker throws.
+     */
+    fun enqueuePendingTasksInBackground() {
+        runCatching { JarvisBackgroundWork.enqueuePendingTasks(appContext) }
+            .onFailure { taskManager.triggerPendingFlush() }
+    }
+
+    private fun tryScheduleDailyBackgroundWork(hour: Int, minute: Int, task: String): Boolean =
+        runCatching {
+            JarvisBackgroundWork.scheduleDaily(appContext, hour, minute, task)
+            true
+        }.getOrDefault(false)
+
+    // ---- Slice A contract (merged) ----
+    //
+    // The orchestrator (Slice A) now provides isCalendarRequest /
+    // handleCalendarRequest / evaluateCalculation / wellbeingNudgeIfNeeded.
+    // The ViewModel fast-path below delegates to it first and falls back
+    // to the local handling for cases the orchestrator does not cover
+    // (e.g. "আজকের কাজ" reminders summary, Bangla-digit maths).
+
+    /** P1-22 — dedicated calculation tool (no brain round-trip). */
+    fun evaluateCalculation(text: String): String? =
+        aiOrchestrator.evaluateCalculation(text) ?: localEvaluateCalculation(text)
+
+    private fun localEvaluateCalculation(text: String): String? {
+        val normalized = text.trim().lowercase(Locale.getDefault())
+            .replace('০', '0').replace('১', '1').replace('২', '2')
+            .replace('৩', '3').replace('৪', '4').replace('৫', '5')
+            .replace('৬', '6').replace('৭', '7').replace('৮', '8')
+            .replace('৯', '9').replace('×', '*').replace('÷', '/')
+        // "20% of 500" / "৫০০ এর ২০%"
+        Regex("""(\d+(?:\.\d+)?)\s*%\s*of\s+(\d+(?:\.\d+)?)""").find(normalized)?.let { m ->
+            val pct = m.groupValues[1].toDoubleOrNull() ?: return null
+            val base = m.groupValues[2].toDoubleOrNull() ?: return null
+            return "${formatNumber(pct)}% of ${formatNumber(base)} = ${formatNumber(pct * base / 100.0)}"
+        }
+        Regex("""(\d+(?:\.\d+)?)\s*এর\s*(\d+(?:\.\d+)?)\s*%""").find(normalized)?.let { m ->
+            val base = m.groupValues[1].toDoubleOrNull() ?: return null
+            val pct = m.groupValues[2].toDoubleOrNull() ?: return null
+            return "${formatNumber(base)} এর ${formatNumber(pct)}% = ${formatNumber(pct * base / 100.0)}"
+        }
+        val expr = normalized
+            .removePrefix("calculate").removePrefix("calc").removePrefix("হিসাব করো")
+            .removePrefix("হিসাব").removePrefix("কত").removePrefix("what is")
+            .removePrefix("what's").trim()
+        if (!Regex("""^[0-9+\-*/%().\s]+$""").matches(expr)) return null
+        if (!expr.any { it in "+-*/%" }) return null
+        if (expr.count { it.isDigit() } < 2) return null
+        val value = runCatching { evalArithmetic(expr) }.getOrNull() ?: return null
+        if (!value.isFinite()) return null
+        return "$expr = ${formatNumber(value)}"
+    }
+
+    private fun formatNumber(value: Double): String =
+        if (value == value.toLong().toDouble()) value.toLong().toString() else "%.2f".format(value)
+
+    /** Tiny shunting-yard evaluator for + - * / % and parentheses. */
+    private fun evalArithmetic(expr: String): Double {
+        val tokens = Regex("""\d+(?:\.\d+)?|[+\-*/%()]""").findAll(expr.replace(" ", "")).map { it.value }.toList()
+        val values = ArrayDeque<Double>()
+        val ops = ArrayDeque<Char>()
+        fun precedence(op: Char): Int = when (op) {
+            '+', '-' -> 1
+            '*', '/', '%' -> 2
+            else -> 0
+        }
+        fun applyOp() {
+            val op = ops.removeLast()
+            val b = values.removeLast()
+            val a = values.removeLast()
+            values.addLast(
+                when (op) {
+                    '+' -> a + b
+                    '-' -> a - b
+                    '*' -> a * b
+                    '/' -> a / b
+                    '%' -> a % b
+                    else -> throw IllegalArgumentException("bad op $op")
+                }
+            )
+        }
+        var i = 0
+        while (i < tokens.size) {
+            val token = tokens[i]
+            when {
+                token[0].isDigit() -> values.addLast(token.toDouble())
+                token == "(" -> ops.addLast('(')
+                token == ")" -> {
+                    while (ops.isNotEmpty() && ops.last() != '(') applyOp()
+                    if (ops.isEmpty()) throw IllegalArgumentException("mismatched paren")
+                    ops.removeLast()
+                }
+                token.length == 1 && token[0] in "+-*/%" -> {
+                    // Leading minus = negative number.
+                    if (token == "-" && (i == 0 || tokens[i - 1] in listOf("(", "+", "-", "*", "/", "%"))) {
+                        val next = tokens.getOrNull(i + 1) ?: throw IllegalArgumentException("dangling minus")
+                        values.addLast(-next.toDouble())
+                        i += 2
+                        continue
+                    }
+                    while (ops.isNotEmpty() && ops.last() != '(' && precedence(ops.last()) >= precedence(token[0])) applyOp()
+                    ops.addLast(token[0])
+                }
+                else -> throw IllegalArgumentException("bad token $token")
+            }
+            i++
+        }
+        while (ops.isNotEmpty()) {
+            if (ops.last() == '(') throw IllegalArgumentException("mismatched paren")
+            applyOp()
+        }
+        if (values.size != 1) throw IllegalArgumentException("bad expression")
+        return values.last()
+    }
+
+    /** P1-20 — wellbeing nudge. Null means nothing to say. Battery -1 = unknown. */
+    fun wellbeingNudgeIfNeeded(batteryPct: Int, hour: Int, sessionMinutes: Long): String? =
+        aiOrchestrator.wellbeingNudgeIfNeeded(batteryPct, hour, sessionMinutes)
+
+    private fun isGreeting(text: String): Boolean {
+        val t = text.trim().lowercase(Locale.getDefault())
+        return t in setOf(
+            "hi", "hello", "hey", "hey jarvis", "hello jarvis", "hi jarvis",
+            "সালাম", "আসসালামু আলাইকুম", "আসসালামু", "হাই", "হ্যালো",
+            "good morning", "good afternoon", "good evening",
+            "শুভ সকাল", "শুভ বিকাল", "শুভ সন্ধ্যা", "শুভ রাত্রি"
+        )
+    }
+
+    /** P1-20 — greetings are answered directly, with the time-of-day greeting. */
+    private fun greetingReply(text: String): String? {
+        if (!isGreeting(text)) return null
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val bangla = text.any { it.code in 0x0980..0x09FF }
+        val greeting = when (hour) {
+            in 5..11 -> if (bangla) "শুভ সকাল" else "Good morning"
+            in 12..16 -> if (bangla) "শুভ দুপুর" else "Good afternoon"
+            in 17..20 -> if (bangla) "শুভ সন্ধ্যা" else "Good evening"
+            else -> if (bangla) "শুভ রাত্রি" else "Good evening"
+        }
+        val base = if (bangla) "$greeting, Sir। কী করতে পারি?" else "$greeting, Sir. How can I help?"
+        val sessionMinutes = if (sessionStartMillis == 0L) 0L else (System.currentTimeMillis() - sessionStartMillis) / 60_000L
+        val nudge = wellbeingNudgeIfNeeded(batteryPct = -1, hour = hour, sessionMinutes = sessionMinutes)
+        return if (nudge != null) "$base\n$nudge" else base
+    }
+
+    /** Calendar request — orchestrator (real calendar) or today's reminders + pending queue tasks. */
+    fun isCalendarRequest(text: String): Boolean {
+        if (aiOrchestrator.isCalendarRequest(text)) return true
+        val t = text.lowercase(Locale.getDefault())
+        return listOf(
+            "calendar", "ক্যালেন্ডার", "আজকের কাজ", "আজ কী কী আছে", "আজকের সূচি",
+            "today's schedule", "what's on today", "what is on today",
+            "আমার আজকের কাজ", "আজ কি কি আছে"
+        ).any { t.contains(it) }
+    }
+
+    fun handleCalendarRequest(context: Context, text: String): String {
+        if (aiOrchestrator.isCalendarRequest(text)) {
+            return aiOrchestrator.handleCalendarRequest(context, text)
+        }
+        val today = _uiState.value.reminders.filter { !it.isCompleted }
+        val pending = _uiState.value.tasks.filter {
+            it.status == TaskStatus.PENDING_NETWORK || it.status == TaskStatus.RUNNING
+        }
+        if (today.isEmpty() && pending.isEmpty()) {
+            return "Nothing scheduled for today, Sir — your calendar is clear."
+        }
+        val lines = mutableListOf("Today, Sir:")
+        today.forEach { lines.add("• ${it.text}") }
+        pending.forEach { lines.add("• Queued task: ${it.prompt}") }
+        return lines.joinToString("\n")
+    }
+
+    // ---- P1-13: reminder intent parsing ----
+
+    private data class ParsedReminder(val text: String, val remindAtMillis: Long)
+
+    private fun parseReminderRequest(prompt: String): ParsedReminder? {
+        val lower = prompt.lowercase(Locale.getDefault())
+        val trigger = listOf("মনে করিয়ে দিও", "মনে করিয়ে দাও", "মনে করিয়ে দিবে", "remind me to", "remind me", "set a reminder")
+            .firstOrNull { lower.contains(it) } ?: return null
+        fun at(hour: Int, minute: Int, addDays: Int = 0): Long {
+            val cal = Calendar.getInstance()
+            if (addDays > 0) cal.add(Calendar.DAY_OF_YEAR, addDays)
+            cal.set(Calendar.HOUR_OF_DAY, hour)
+            cal.set(Calendar.MINUTE, minute)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_YEAR, 1)
+            return cal.timeInMillis
+        }
+        val minutesMatch = Regex("""(\d+)\s*(মিনিট|minute)""").find(lower)
+        val hoursMatch = Regex("""(\d+)\s*(ঘণ্টা|hour)""").find(lower)
+        val remindAt = when {
+            lower.contains("কাল সকালে") || lower.contains("tomorrow morning") -> at(8, 0, addDays = 1)
+            lower.contains("কাল") || lower.contains("tomorrow") -> at(9, 0, addDays = 1)
+            lower.contains("আগামীকাল সকালে") -> at(8, 0, addDays = 1)
+            lower.contains("আজ সন্ধ্যায়") || lower.contains("আজ সন্ধ্যা") || lower.contains("tonight") -> at(19, 0)
+            lower.contains("আজ রাতে") -> at(21, 0)
+            lower.contains("সকালে") || lower.contains("in the morning") -> at(8, 0)
+            lower.contains("দুপুরে") || lower.contains("at noon") -> at(13, 0)
+            lower.contains("বিকেলে") || lower.contains("in the afternoon") -> at(17, 0)
+            minutesMatch != null -> System.currentTimeMillis() + (minutesMatch.groupValues[1].toLongOrNull() ?: 0L) * 60_000L
+            hoursMatch != null -> System.currentTimeMillis() + (hoursMatch.groupValues[1].toLongOrNull() ?: 0L) * 3_600_000L
+            else -> at(8, 0, addDays = 1)
+        }
+        var task = prompt
+        // Strip the trigger phrase and the time phrase, keeping the actual task.
+        val triggerIndex = lower.indexOf(trigger)
+        task = if (triggerIndex >= 0) {
+            val before = prompt.substring(0, triggerIndex).trim()
+            val after = prompt.substring(triggerIndex + trigger.length).trim()
+            (if (before.isNotBlank()) before else after)
+        } else prompt
+        listOf(
+            "কাল সকালে", "tomorrow morning", "আগামীকাল সকালে", "কাল", "tomorrow",
+            "আজ সন্ধ্যায়", "আজ সন্ধ্যা", "tonight", "আজ রাতে", "সকালে",
+            "in the morning", "দুপুরে", "at noon", "বিকেলে", "in the afternoon"
+        ).forEach { phrase ->
+            task = task.replace(phrase, "", ignoreCase = true)
+        }
+        task = task.replace(Regex("""\d+\s*(মিনিট|minute|ঘণ্টা|hour)s?\s*(পর|later)?"""), "")
+            .replace("পর", "").trim().trimStart(':', ',', '—', '-').trim()
+        if (task.isBlank()) task = "মনে করিয়ে দেওয়া"
+        return ParsedReminder(task, remindAt)
+    }
+
+    private fun isRememberRequest(prompt: String): Boolean {
+        val lower = prompt.lowercase(Locale.getDefault())
+        return lower.contains("মনে রেখো") || lower.contains("মনে রাখো") ||
+            lower.contains("remember that") || lower.startsWith("remember ")
+    }
+
+    private fun extractMemoryFact(prompt: String): String {
+        var fact = prompt.trim()
+        listOf("মনে রেখো", "মনে রাখো", "remember that", "remember").forEach { phrase ->
+            val idx = fact.lowercase(Locale.getDefault()).indexOf(phrase)
+            if (idx >= 0) fact = (fact.substring(0, idx) + fact.substring(idx + phrase.length)).trim()
+        }
+        return fact.trimStart(':', ',', '—', '-').trim()
     }
 
     fun speak(text: String) {
@@ -549,7 +1104,9 @@ class JarvisAgentViewModel(
             text = displayPrompt,
             attachedBitmap = attachedImage
         )
+        if (sessionStartMillis == 0L) sessionStartMillis = System.currentTimeMillis()
         _uiState.update { it.copy(messages = it.messages + userMsg, isProcessing = true) }
+        persistMessage(userMsg)
 
         sendJob = viewModelScope.launch {
             val settings = _uiState.value.settings
@@ -568,12 +1125,67 @@ class JarvisAgentViewModel(
                     appendAssistantMessage(analysis, AiEngineRoute.GEMINI_VISION)
                 }.onFailure { err ->
                     appendAssistantMessage(
-                        text = err.localizedMessage ?: "Vision analysis failed.",
+                        text = friendlyMediaError(),
                         route = AiEngineRoute.GEMINI_VISION,
                         isError = true
                     )
                 }
                 return@launch
+            }
+
+            // 0a. Greetings are answered directly (P1-20), never routed to the brain.
+            greetingReply(prompt)?.let { greeting ->
+                appendAssistantMessage(greeting, AiEngineRoute.LOCAL_OFFLINE_NLP)
+                return@launch
+            }
+
+            // 0b. P2-6 — "মনে রেখো..." saves a long-term memory (phone only).
+            if (isRememberRequest(prompt)) {
+                val fact = extractMemoryFact(prompt)
+                val saved = memoryStore.remember(fact)
+                appendAssistantMessage(
+                    text = if (saved != null) "Noted, Sir — I will remember: \"$fact\"." else "Sorry, Sir — there was nothing clear to remember in that.",
+                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                )
+                return@launch
+            }
+
+            // 0c. P1-13 — "আমাকে কাল সকালে মনে করিয়ে দিও" saves a reminder.
+            parseReminderRequest(prompt)?.let { parsed ->
+                addReminder(parsed.text, parsed.remindAtMillis)
+                val whenText = SimpleDateFormat("EEEE, h:mm a", Locale.getDefault())
+                    .format(Date(parsed.remindAtMillis))
+                appendAssistantMessage(
+                    text = "Done, Sir — I will remind you about \"${parsed.text}\" on $whenText.",
+                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                )
+                return@launch
+            }
+
+            // 0d. P1-22 — calculations are answered by the local tool, not the brain.
+            evaluateCalculation(prompt)?.let { answer ->
+                appendAssistantMessage(answer, AiEngineRoute.LOCAL_OFFLINE_NLP)
+                return@launch
+            }
+
+            // 0e. Calendar requests — today's reminders + queued tasks.
+            if (isCalendarRequest(prompt)) {
+                appendAssistantMessage(
+                    handleCalendarRequest(appContext, prompt),
+                    AiEngineRoute.LOCAL_OFFLINE_NLP
+                )
+                return@launch
+            }
+
+            // 0f. P2-6 — relevant saved memories go to the brain as context
+            // (only memories the user asked to be remembered).
+            val relevantMemories = memoryStore.findRelevant(prompt)
+            val brainPrompt = if (relevantMemories.isNotEmpty()) {
+                "Things to remember about the user (only what he asked me to remember):\n" +
+                    relevantMemories.joinToString("\n") { "- ${it.fact}" } +
+                    "\n\nUser message: $prompt"
+            } else {
+                prompt
             }
 
             // 1. Try deterministic multi-step compound offline actions first
@@ -674,10 +1286,9 @@ class JarvisAgentViewModel(
                             shortcut = AgentActionShortcut("Open Video Studio", AgentRoute.STUDIO)
                         )
                     }.onFailure { err ->
-                        val msg = err.localizedMessage ?: "AI video synthesis failed."
-                        _uiState.update { it.copy(videoGenState = VideoGenUiState.Error(msg)) }
+                        _uiState.update { it.copy(videoGenState = VideoGenUiState.Error(friendlyMediaError())) }
                         appendAssistantMessage(
-                            text = "Video generation failed: $msg",
+                            text = friendlyMediaError(),
                             route = AiEngineRoute.GEMINI_VIDEO_STUDIO,
                             isError = true
                         )
@@ -721,10 +1332,9 @@ class JarvisAgentViewModel(
                             shortcut = AgentActionShortcut("Open Audio Studio", AgentRoute.STUDIO)
                         )
                     }.onFailure { err ->
-                        val msg = err.localizedMessage ?: "AI audio generation failed."
-                        _uiState.update { it.copy(audioGenState = AudioGenUiState.Error(msg)) }
+                        _uiState.update { it.copy(audioGenState = AudioGenUiState.Error(friendlyMediaError())) }
                         appendAssistantMessage(
-                            text = "Audio generation failed: $msg",
+                            text = friendlyMediaError(),
                             route = AiEngineRoute.GEMINI_AUDIO_STUDIO,
                             isError = true
                         )
@@ -753,7 +1363,7 @@ class JarvisAgentViewModel(
                         )
                     }.onFailure { err ->
                         appendAssistantMessage(
-                            text = "Image generation failed: ${err.localizedMessage ?: "Unknown error"}",
+                            text = friendlyMediaError(),
                             route = AiEngineRoute.NANO_BANANA_IMAGE,
                             isError = true
                         )
@@ -777,7 +1387,7 @@ class JarvisAgentViewModel(
                         )
                     }.onFailure { err ->
                         appendAssistantMessage(
-                            text = "Website build failed: ${err.localizedMessage ?: "Unknown error"}",
+                            text = friendlyMediaError(),
                             route = AiEngineRoute.WEB_ARCHITECT,
                             isError = true
                         )
@@ -788,7 +1398,7 @@ class JarvisAgentViewModel(
                     val needsAgentPlan = aiOrchestrator.looksLikeDeviceOrAgentGoal(prompt)
                     if (!needsAgentPlan) {
                         streamGeminiReply(
-                            prompt = prompt,
+                            prompt = brainPrompt,
                             settings = settings
                         )
                     } else {
@@ -829,7 +1439,7 @@ class JarvisAgentViewModel(
                             }
                         }
                         streamGeminiReply(
-                            prompt = prompt,
+                            prompt = brainPrompt,
                             settings = settings,
                             existingBubbleId = streamMsgId,
                             executedToolContext = executedSteps,
@@ -898,6 +1508,8 @@ class JarvisAgentViewModel(
                             }
                         )
                     }
+                    // B30: streaming updates overwrite the same id in Room.
+                    _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
                 }
                 is StreamChatEvent.Complete -> {
                     _uiState.update { state ->
@@ -916,6 +1528,7 @@ class JarvisAgentViewModel(
                             }
                         )
                     }
+                    _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
                     if (shouldSpeakReply()) {
                         voiceEngine?.speak(event.fullText, _uiState.value.settings)
                     }
@@ -936,6 +1549,7 @@ class JarvisAgentViewModel(
                             }
                         )
                     }
+                    _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
                 }
             }
         }
@@ -957,8 +1571,16 @@ class JarvisAgentViewModel(
                     }
                 )
             }
+            _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
         }
     }
+
+    /**
+     * B25 — media-generation failures never show raw technical text.
+     * Friendly message + a pointer to Settings → Multi-AI keys.
+     */
+    private fun friendlyMediaError(): String =
+        "Sorry, Sir — that could not be completed just now. Please check your API key in Settings → Multi-AI keys and try again."
 
     private fun appendAssistantMessage(
         text: String,
@@ -986,6 +1608,7 @@ class JarvisAgentViewModel(
             isError = isError
         )
         _uiState.update { it.copy(messages = it.messages + msg, isProcessing = false) }
+        persistMessage(msg)
         if (!isError && shouldSpeakReply()) {
             voiceEngine?.speak(text, _uiState.value.settings)
         }
@@ -1063,7 +1686,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(mediaGenState = MediaGenUiState.Error(err.localizedMessage ?: "Image generation failed."))
+                    it.copy(mediaGenState = MediaGenUiState.Error(friendlyMediaError()))
                 }
             }
         }
@@ -1112,7 +1735,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(audioGenState = AudioGenUiState.Error(err.localizedMessage ?: "Audio generation failed."))
+                    it.copy(audioGenState = AudioGenUiState.Error(friendlyMediaError()))
                 }
             }
         }
@@ -1165,7 +1788,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(videoGenState = VideoGenUiState.Error(err.localizedMessage ?: "Video generation failed."))
+                    it.copy(videoGenState = VideoGenUiState.Error(friendlyMediaError()))
                 }
             }
         }
@@ -1193,7 +1816,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(webBuildState = WebBuildUiState.Error(err.localizedMessage ?: "Website build failed."))
+                    it.copy(webBuildState = WebBuildUiState.Error(friendlyMediaError()))
                 }
             }
         }
@@ -1207,7 +1830,7 @@ class JarvisAgentViewModel(
                 state.copy(
                     visionState = res.fold(
                         onSuccess = { text -> VisionScanUiState.Success(bitmap, text) },
-                        onFailure = { err -> VisionScanUiState.Error(err.localizedMessage ?: "Vision analysis failed.") }
+                        onFailure = { err -> VisionScanUiState.Error(friendlyMediaError()) }
                     )
                 )
             }
@@ -1382,6 +2005,12 @@ class JarvisAgentViewModel(
     }
 
     companion object {
+        private const val TAG = "JarvisAgentViewModel"
+        private const val KEY_CURRENT_CONVERSATION = "current_conversation_id"
+        private const val KEY_MORNING_BRIEFING = "morning_briefing_enabled"
+        private const val KEY_MORNING_BRIEFING_HOUR = "morning_briefing_hour"
+        private const val KEY_MORNING_BRIEFING_MINUTE = "morning_briefing_minute"
+
         fun provideFactory(
             application: Application,
             currentUserId: String,
@@ -1407,3 +2036,4 @@ class JarvisAgentViewModel(
         }
     }
 }
+

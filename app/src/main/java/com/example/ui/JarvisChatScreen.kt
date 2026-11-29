@@ -55,7 +55,10 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -76,6 +79,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,12 +142,19 @@ fun JarvisChatScreen(
     onRequestCameraAndMicPermission: () -> Unit,
     onDismissVoiceNotice: () -> Unit,
     onStopGeneration: () -> Unit,
+    onRegenerate: () -> Unit = {},
+    onRetryMessage: (String) -> Unit = {},
+    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
+    messageFeedback: Map<String, Boolean> = emptyMap(),
     modifier: Modifier = Modifier,
     voiceRmsProvider: (() -> Float)? = null
 ) {
-    var inputText by remember { mutableStateOf("") }
+    // B19: draft / sheet state survives rotation. The attached bitmap stays
+    // in plain remember — a large bitmap in rememberSaveable risks a
+    // TransactionTooLargeException on rotation.
+    var inputText by rememberSaveable { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var showQuickToolsSheet by remember { mutableStateOf(false) }
+    var showQuickToolsSheet by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -196,8 +207,9 @@ fun JarvisChatScreen(
             .background(JarvisNavy),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // B21: the voice strip shows only while voice is actually active —
+        // never just because the wake word is enabled.
         if (uiState.voicePhase != VoicePhase.IDLE ||
-            uiState.settings.wakeWordEnabled ||
             uiState.liveTranscript.isNotBlank() ||
             uiState.voiceNotice != null
         ) {
@@ -254,6 +266,12 @@ fun JarvisChatScreen(
                             onCopy = { clipboard.setText(AnnotatedString(msg.text)) },
                             onSpeak = { onSpeakMessage(msg.text) },
                             onOpenUrl = onOpenUrl,
+                            onRegenerate = onRegenerate,
+                            onRetry = { onRetryMessage(msg.id) },
+                            onFeedback = { liked -> onFeedback(msg.id, liked) },
+                            feedback = messageFeedback[msg.id],
+                            showRegenerate = msg.sender == MessageSender.ASSISTANT &&
+                                msg.id == uiState.messages.lastOrNull { it.sender == MessageSender.ASSISTANT }?.id,
                             onShortcut = { shortcut ->
                                 if (shortcut.requestPermissions) {
                                     onRequestWirelessPermissions()
@@ -761,40 +779,60 @@ private fun JarvisChatMessageItem(
     onCopy: () -> Unit,
     onSpeak: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onShortcut: (AgentActionShortcut) -> Unit
+    onShortcut: (AgentActionShortcut) -> Unit,
+    onRegenerate: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+    onFeedback: ((Boolean) -> Unit)? = null,
+    feedback: Boolean? = null,
+    showRegenerate: Boolean = false
 ) {
     val context = LocalContext.current
     if (message.sender == MessageSender.USER) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
+            horizontalAlignment = Alignment.End
         ) {
-            Surface(
-                color = JarvisSurfaceElevated,
-                shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
-                modifier = Modifier.widthIn(max = 320.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    message.attachedBitmap?.let { bmp ->
-                        val userImage = remember(bmp) { bmp.asImageBitmap() }
-                        Image(
-                            bitmap = userImage,
-                            contentDescription = "User uploaded image",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(150.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                Surface(
+                    color = JarvisSurfaceElevated,
+                    shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
+                    modifier = Modifier.widthIn(max = 320.dp)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        message.attachedBitmap?.let { bmp ->
+                            val userImage = remember(bmp) { bmp.asImageBitmap() }
+                            Image(
+                                bitmap = userImage,
+                                contentDescription = "User uploaded image",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(150.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = JarvisTextPrimary
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
                     }
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = JarvisTextPrimary
-                    )
                 }
             }
+            // B20: timestamps on user messages too.
+            Text(
+                text = remember(message.timestampMillis) {
+                    SimpleDateFormat("h:mm a", Locale.getDefault())
+                        .format(Date(message.timestampMillis))
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = JarvisTextMuted,
+                modifier = Modifier.padding(top = 4.dp, end = 4.dp)
+            )
         }
     } else {
         Row(
@@ -899,7 +937,7 @@ private fun JarvisChatMessageItem(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Agent Actions Executed (${message.agentSteps.size})",
+                                text = "Plan • ${message.agentSteps.size} step(s) done",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = JarvisCyan,
                                 fontWeight = FontWeight.SemiBold
@@ -988,8 +1026,9 @@ private fun JarvisChatMessageItem(
                     }
                 }
 
+                // B20: copy / speak / regenerate / retry / thumbs up-down.
                 if (!message.isStreaming && message.text.isNotBlank()) {
-                    Row(modifier = Modifier.padding(top = 4.dp)) {
+                    Row(modifier = Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
                             Icon(
                                 imageVector = Icons.Filled.ContentCopy,
@@ -1005,6 +1044,43 @@ private fun JarvisChatMessageItem(
                                 tint = JarvisTextMuted,
                                 modifier = Modifier.size(16.dp)
                             )
+                        }
+                        if (message.isError && onRetry != null) {
+                            IconButton(onClick = onRetry, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Retry",
+                                    tint = JarvisGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        } else if (showRegenerate && onRegenerate != null) {
+                            IconButton(onClick = onRegenerate, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Regenerate response",
+                                    tint = JarvisTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        if (!message.isError && onFeedback != null) {
+                            IconButton(onClick = { onFeedback(true) }, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.ThumbUp,
+                                    contentDescription = "Good response",
+                                    tint = if (feedback == true) JarvisEmerald else JarvisTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(onClick = { onFeedback(false) }, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Filled.ThumbDown,
+                                    contentDescription = "Bad response",
+                                    tint = if (feedback == false) JarvisAlertRed else JarvisTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1031,7 +1107,7 @@ private fun LiveVoiceHudStrip(
             "Listening via SpeechRecognizer — Speak a command, Sir…"
         voiceNotice != null -> voiceNotice
         voicePhase == VoicePhase.SPEAKING -> "Speaking… Tap mic or orb to interrupt"
-        voicePhase == VoicePhase.WAKE_LISTENING || wakeWordEnabled -> "Wake Word Active: Say \"$wakeWord\""
+        voicePhase == VoicePhase.WAKE_LISTENING -> "Wake Word Active: Say \"$wakeWord\""
         else -> ""
     }
     if (label.isBlank()) return

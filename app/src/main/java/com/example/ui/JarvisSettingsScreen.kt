@@ -26,16 +26,20 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -94,6 +98,15 @@ fun JarvisSettingsScreen(
     onSaveGeminiApiKey: (String) -> Unit,
     onSaveOpenAiApiKey: (String) -> Unit,
     onSaveAnthropicApiKey: (String) -> Unit,
+    onSaveElevenLabsApiKey: (String) -> Unit = {},
+    onSaveStandingRules: (String) -> Unit = {},
+    onSetThemeMode: (String) -> Unit = {},
+    onSetCharacterStyle: (String) -> Unit = {},
+    onToggleMorningBriefing: (Boolean) -> Unit = {},
+    // The switch shows the ViewModel's uiState value (Slice B persists the
+    // choice in its own prefs and schedules the work); it defaults to the
+    // settings-model value when no ViewModel value is passed.
+    morningBriefingEnabled: Boolean = settings.morningBriefingEnabled,
     onToggleWakeWord: (Boolean) -> Unit,
     onRequestMicPermission: () -> Unit,
     onToggleLiveVoiceChat: (Boolean) -> Unit,
@@ -132,6 +145,14 @@ fun JarvisSettingsScreen(
     LaunchedEffect(settings.geminiApiKey) {
         geminiApiKeyDraft = settings.geminiApiKey
     }
+    var elevenLabsApiKeyDraft by remember { mutableStateOf(settings.elevenLabsApiKey) }
+    LaunchedEffect(settings.elevenLabsApiKey) {
+        elevenLabsApiKeyDraft = settings.elevenLabsApiKey
+    }
+    var standingRulesDraft by remember { mutableStateOf(settings.standingRules) }
+    LaunchedEffect(settings.standingRules) {
+        standingRulesDraft = settings.standingRules
+    }
     var appLockPinDraft by remember { mutableStateOf(settings.appLockPin) }
     LaunchedEffect(settings.appLockPin) { appLockPinDraft = settings.appLockPin }
 
@@ -146,7 +167,7 @@ fun JarvisSettingsScreen(
         item {
             Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    JarvisHologramOrb(size = 24.dp, activeGold = true)
+                    JarvisHologramOrb(size = 24.dp, activeGold = true, animate = false)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "JARVIS // SETTINGS",
@@ -261,6 +282,80 @@ fun JarvisSettingsScreen(
                                 labelColor = JarvisTextPrimary
                             ),
                             modifier = Modifier.testTag("settings_address_preset_$preset")
+                        )
+                    }
+                }
+            }
+        }
+
+        // 1c. Standing rules — spoken once, remembered always (P1-6).
+        item {
+            SettingsCard(
+                icon = Icons.Filled.Description,
+                title = "Standing rules",
+                subtitle = "Rules Jarvis always remembers — e.g. \"Always speak in English\", \"Call me Arafat in the morning\". Jarvis follows these in every chat."
+            ) {
+                OutlinedTextField(
+                    value = standingRulesDraft,
+                    onValueChange = { standingRulesDraft = it },
+                    minLines = 3,
+                    maxLines = 6,
+                    label = { Text("Your standing rules") },
+                    placeholder = { Text("Always speak in English…") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = JarvisCyan,
+                        unfocusedBorderColor = JarvisBorder,
+                        focusedTextColor = JarvisTextPrimary,
+                        unfocusedTextColor = JarvisTextPrimary,
+                        focusedLabelColor = JarvisCyan,
+                        unfocusedLabelColor = JarvisTextMuted
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_standing_rules_input")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = { onSaveStandingRules(standingRulesDraft) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = JarvisCyan,
+                        contentColor = JarvisNavy
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_save_standing_rules_button")
+                ) {
+                    Text("Save rules", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // 1d. Character — orb, male or female voice/face (P2-5).
+        item {
+            SettingsCard(
+                icon = Icons.Filled.Face,
+                title = "Jarvis character",
+                subtitle = "How Jarvis shows up — the gold orb, or a male / female character voice."
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("orb" to "Orb", "male" to "Male", "female" to "Female").forEach { (value, label) ->
+                        val selected = settings.characterStyle == value
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetCharacterStyle(value) },
+                            label = { Text(if (selected) "✓ $label" else label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = JarvisGold.copy(alpha = 0.2f),
+                                selectedLabelColor = JarvisGold,
+                                containerColor = JarvisSurfaceElevated,
+                                labelColor = JarvisTextPrimary
+                            ),
+                            modifier = Modifier.testTag("settings_character_$value")
                         )
                     }
                 }
@@ -392,6 +487,40 @@ fun JarvisSettingsScreen(
             }
         }
 
+        // Appearance — dark / light / auto (B29).
+        item {
+            SettingsSectionHeader("Appearance")
+        }
+
+        item {
+            SettingsCard(
+                icon = Icons.Filled.Palette,
+                title = "Theme",
+                subtitle = "Dark is the default. Light mode restyles the app shell; some screens still use the dark theme while the full light refactor is pending."
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("dark" to "Dark", "light" to "Light", "auto" to "Auto").forEach { (value, label) ->
+                        val selected = settings.themeMode == value
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSetThemeMode(value) },
+                            label = { Text(if (selected) "✓ $label" else label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = JarvisCyan.copy(alpha = 0.2f),
+                                selectedLabelColor = JarvisCyan,
+                                containerColor = JarvisSurfaceElevated,
+                                labelColor = JarvisTextPrimary
+                            ),
+                            modifier = Modifier.testTag("settings_theme_$value")
+                        )
+                    }
+                }
+            }
+        }
+
         // Connection — Gemini API is the main brain; Claude & ChatGPT APIs are the fallback.
         item {
             SettingsSectionHeader("Connection")
@@ -511,6 +640,50 @@ fun JarvisSettingsScreen(
             }
         }
 
+        // ElevenLabs voice key (P3-9) — natural voice & voice cloning.
+        item {
+            SettingsCard(
+                icon = Icons.Filled.GraphicEq,
+                title = "ElevenLabs voice key",
+                subtitle = "Your own ElevenLabs API key for Jarvis's natural voice. It stays on this phone and is never shared or uploaded."
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = elevenLabsApiKeyDraft,
+                        onValueChange = { elevenLabsApiKeyDraft = it },
+                        singleLine = true,
+                        label = { Text("ElevenLabs API key") },
+                        placeholder = { Text("sk_...") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = JarvisCyan,
+                            unfocusedBorderColor = JarvisBorder,
+                            focusedTextColor = JarvisTextPrimary,
+                            unfocusedTextColor = JarvisTextPrimary,
+                            focusedLabelColor = JarvisCyan,
+                            unfocusedLabelColor = JarvisTextMuted
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_elevenlabs_key_input")
+                    )
+                    Button(
+                        onClick = { onSaveElevenLabsApiKey(elevenLabsApiKeyDraft) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = JarvisCyan,
+                            contentColor = JarvisNavy
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(52.dp)
+                            .testTag("settings_save_elevenlabs_key_button")
+                    ) {
+                        Text("Save", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // Browser & Internet — Jarvis answers from the live web.
         item {
             SettingsCard(
@@ -531,6 +704,31 @@ fun JarvisSettingsScreen(
                         color = JarvisTextPrimary
                     )
                 }
+            }
+        }
+
+        // Routines — morning briefing (P1-7), scheduled in the background.
+        item {
+            SettingsSectionHeader("Routines")
+        }
+
+        item {
+            SettingsCard(
+                icon = Icons.Filled.WbSunny,
+                title = "Morning briefing",
+                subtitle = "Every morning at 8:00 Jarvis prepares your briefing — time, weather, today's tasks and one headline — and shows it when you open the app."
+            ) {
+                SettingsSwitchRow(
+                    label = "Morning briefing at 8:00",
+                    description = if (morningBriefingEnabled) {
+                        "Briefing is scheduled every morning"
+                    } else {
+                        "Morning briefing is off"
+                    },
+                    checked = morningBriefingEnabled,
+                    testTag = "settings_morning_briefing_switch",
+                    onCheckedChange = onToggleMorningBriefing
+                )
             }
         }
 
@@ -879,3 +1077,4 @@ private fun SettingsSwitchRow(
         )
     }
 }
+

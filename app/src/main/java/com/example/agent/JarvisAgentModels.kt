@@ -10,8 +10,10 @@ import com.example.connector.InstalledAppEntry
 import com.example.control.PhoneControlSnapshot
 import com.example.data.StudioCreation
 import com.example.nlp.LocalNlpStatus
+import com.example.queue.ConversationSummary
 import com.example.queue.OfflineTaskEntity
 import com.example.queue.OfflineTaskMetrics
+import com.example.queue.ReminderEntity
 import com.example.queue.TaskStatus
 import com.example.security.ShieldLiveState
 import com.example.settings.JarvisSettings
@@ -164,6 +166,22 @@ data class JarvisAgentUiState(
     val discoveryLinks: List<LiveVerifiedLink> = emptyList(),
     val discoveryLoading: Boolean = false,
     val discoverySummary: String? = null,
+    // B30 — chat history (Room, on this phone only).
+    val conversations: List<ConversationSummary> = emptyList(),
+    val currentConversationId: String = "",
+    // P1-13 — reminders / todos.
+    val reminders: List<ReminderEntity> = emptyList(),
+    // P2-6 — long-term memories (only what the user asked to remember).
+    val savedMemories: List<MemoryEntity> = emptyList(),
+    // P2-17 — routines.
+    val routines: List<Routine> = emptyList(),
+    // B20 — per-message thumbs feedback, keyed by message id.
+    val messageFeedback: Map<String, Boolean> = emptyMap(),
+    // P1-15 — home cards.
+    val todayNewsSummary: String? = null,
+    // P2-13 — morning briefing hook (Slice C Settings toggle wires here).
+    val morningBriefingEnabled: Boolean = false,
+    val morningBriefingText: String? = null,
     // Connected Accounts Vault (Airbnb & Banking)
     val vaultUnlocked: Boolean = true,
     val vaultDeviceSecured: Boolean = false,

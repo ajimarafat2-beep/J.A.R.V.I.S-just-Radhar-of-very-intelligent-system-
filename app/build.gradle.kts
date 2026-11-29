@@ -122,6 +122,12 @@ dependencies {
   implementation(libs.logging.interceptor)
   implementation(libs.mikepenz.markdown)
   implementation(libs.mikepenz.markdown.m3)
+  // Slice C (debug-38): the version catalog (gradle/libs.versions.toml) has
+  // no media3 / work entries, so these two use direct coordinates.
+  // B26: ExoPlayer/Media3 for studio video+audio playback.
+  implementation("androidx.media3:media3-exoplayer:1.5.1")
+  // P2-13 / P3-2: WorkManager for scheduled + background agent work.
+  implementation("androidx.work:work-runtime-ktx:2.10.0")
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
@@ -142,3 +148,4 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
+

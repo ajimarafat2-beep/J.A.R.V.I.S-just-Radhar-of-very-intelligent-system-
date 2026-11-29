@@ -1,6 +1,7 @@
 package com.example.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +28,11 @@ data class JarvisSettings(
     val geminiApiKey: String = "",
     val openAiApiKey: String = "",
     val anthropicApiKey: String = "",
+    val elevenLabsApiKey: String = "",
+    val standingRules: String = "",
+    val themeMode: String = "dark",
+    val characterStyle: String = "orb",
+    val morningBriefingEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
     val appLockPin: String = ""
 )
@@ -38,6 +44,20 @@ class JarvisSettingsRepository(context: Context) {
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<JarvisSettings> = _settings.asStateFlow()
+
+    // Cross-instance sync: MainActivity and the ViewModel each own a repository
+    // instance over the same SharedPreferences file. A change written by one
+    // instance must reach the other one's StateFlow, otherwise the settings
+    // screen (which reads the ViewModel's copy) would show stale values.
+    // SharedPreferences keeps listeners in a WeakHashMap, so the listener is
+    // held as a field — a local would be garbage-collected and stop firing.
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        _settings.value = loadSettings()
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+    }
 
     private fun loadSettings(): JarvisSettings {
         val langName = prefs.getString(KEY_LANGUAGE, AppLanguage.AUTO.name)
@@ -57,6 +77,13 @@ class JarvisSettingsRepository(context: Context) {
             geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
             openAiApiKey = prefs.getString(KEY_OPENAI_API_KEY, "") ?: "",
             anthropicApiKey = prefs.getString(KEY_ANTHROPIC_API_KEY, "") ?: "",
+            elevenLabsApiKey = prefs.getString(KEY_ELEVENLABS_API_KEY, "") ?: "",
+            standingRules = prefs.getString(KEY_STANDING_RULES, "") ?: "",
+            themeMode = (prefs.getString(KEY_THEME_MODE, "dark") ?: "dark")
+                .lowercase(Locale.US).takeIf { it in setOf("dark", "light", "auto") } ?: "dark",
+            characterStyle = (prefs.getString(KEY_CHARACTER_STYLE, "orb") ?: "orb")
+                .lowercase(Locale.US).takeIf { it in setOf("orb", "male", "female") } ?: "orb",
+            morningBriefingEnabled = prefs.getBoolean(KEY_MORNING_BRIEFING, true),
             appLockEnabled = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false),
             appLockPin = prefs.getString(KEY_APP_LOCK_PIN, "") ?: ""
         )
@@ -128,6 +155,39 @@ class JarvisSettingsRepository(context: Context) {
         _settings.update { it.copy(anthropicApiKey = clean) }
     }
 
+    /** ElevenLabs voice key (P3-9 voice cloning / natural voice). Never hard-coded. */
+    fun setElevenLabsApiKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().putString(KEY_ELEVENLABS_API_KEY, clean).apply()
+        _settings.update { it.copy(elevenLabsApiKey = clean) }
+    }
+
+    /** Standing rules the user spoke once (P1-6): always remembered, fed to the persona. */
+    fun setStandingRules(rules: String) {
+        val clean = rules.trim()
+        prefs.edit().putString(KEY_STANDING_RULES, clean).apply()
+        _settings.update { it.copy(standingRules = clean) }
+    }
+
+    /** "dark" (default) | "light" | "auto" (follows the system). */
+    fun setThemeMode(mode: String) {
+        val clean = mode.lowercase(Locale.US).takeIf { it in setOf("dark", "light", "auto") } ?: "dark"
+        prefs.edit().putString(KEY_THEME_MODE, clean).apply()
+        _settings.update { it.copy(themeMode = clean) }
+    }
+
+    /** Character shown for Jarvis (P2-5): "orb" | "male" | "female". */
+    fun setCharacterStyle(style: String) {
+        val clean = style.lowercase(Locale.US).takeIf { it in setOf("orb", "male", "female") } ?: "orb"
+        prefs.edit().putString(KEY_CHARACTER_STYLE, clean).apply()
+        _settings.update { it.copy(characterStyle = clean) }
+    }
+
+    fun setMorningBriefingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MORNING_BRIEFING, enabled).apply()
+        _settings.update { it.copy(morningBriefingEnabled = enabled) }
+    }
+
     fun setAppLockEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_APP_LOCK_ENABLED, enabled).apply()
         _settings.update { it.copy(appLockEnabled = enabled) }
@@ -158,6 +218,11 @@ class JarvisSettingsRepository(context: Context) {
         private const val KEY_OPENAI_API_KEY = "openai_api_key"
         private const val KEY_ANTHROPIC_API_KEY = "anthropic_api_key"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_ELEVENLABS_API_KEY = "elevenlabs_api_key"
+        private const val KEY_STANDING_RULES = "standing_rules"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_CHARACTER_STYLE = "character_style"
+        private const val KEY_MORNING_BRIEFING = "morning_briefing_enabled"
         private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         private const val KEY_APP_LOCK_PIN = "app_lock_pin"
 
@@ -234,3 +299,4 @@ class JarvisSettingsRepository(context: Context) {
         }
     }
 }
+

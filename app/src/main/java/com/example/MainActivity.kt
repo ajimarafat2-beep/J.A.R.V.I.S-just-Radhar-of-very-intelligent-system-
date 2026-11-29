@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
@@ -33,30 +34,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Chat
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Badge
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,7 +70,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -102,12 +99,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agent.AgentRoute
 import com.example.agent.JarvisAgentViewModel
+import com.example.agent.JarvisBackgroundWork
+import com.example.agent.JarvisToolRegistry
 import com.example.ai.configureAppCheck
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
 import com.example.data.JarvisCreationsRepository
 import com.example.permissions.PermissionHelper
+import com.example.settings.JarvisSettingsRepository
 import com.example.ui.JarvisAgentBoardScreen
 import com.example.ui.JarvisAppLockScreen
 import com.example.ui.JarvisChatListScreen
@@ -115,6 +115,7 @@ import com.example.ui.JarvisAuthScreen
 import com.example.ui.JarvisBluetoothScreen
 import com.example.ui.JarvisChatScreen
 import com.example.ui.JarvisConnectorScreen
+import com.example.ui.JarvisDesktopModeScreen
 import com.example.ui.JarvisEdgeBorderOverlay
 import com.example.ui.JarvisHologramOrb
 import com.example.ui.JarvisPhoneControlScreen
@@ -130,17 +131,28 @@ import com.example.ui.theme.JarvisBorder
 import com.example.ui.theme.JarvisCyan
 import com.example.ui.theme.JarvisEmerald
 import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisLightBackground
+import com.example.ui.theme.JarvisLightBorder
+import com.example.ui.theme.JarvisLightSurface
+import com.example.ui.theme.JarvisLightSurfaceElevated
+import com.example.ui.theme.JarvisLightTextMuted
+import com.example.ui.theme.JarvisLightTextPrimary
 import com.example.ui.theme.JarvisNavy
 import com.example.ui.theme.JarvisSurface
 import com.example.ui.theme.JarvisSurfaceElevated
+import com.example.voice.JarvisFloatingOrbService
 import com.example.voice.JarvisVoiceService
 import com.example.ui.theme.JarvisTextMuted
 import com.example.ui.theme.JarvisTextPrimary
 import com.example.voice.VoicePhase
 import com.example.ui.theme.JarvisTheme
+import com.google.firebase.FirebaseApp
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -150,6 +162,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        // Slice C: the phone-tool registry is ready before any chat happens,
+        // so Slice A's brain can call JarvisToolRegistry.tryHandle(text).
+        JarvisToolRegistry.init(applicationContext)
         enableEdgeToEdge()
         if (intent?.action == Intent.ACTION_ASSIST) {
             assistTriggerToken++
@@ -158,12 +173,10 @@ class MainActivity : ComponentActivity() {
             wakeTriggerToken++
         }
         setContent {
-            JarvisTheme {
-                JarvisAppRoot(
-                    assistTriggerToken = assistTriggerToken,
-                    wakeTriggerToken = wakeTriggerToken
-                )
-            }
+            JarvisAppRoot(
+                assistTriggerToken = assistTriggerToken,
+                wakeTriggerToken = wakeTriggerToken
+            )
         }
     }
 
@@ -193,6 +206,20 @@ private fun JarvisAppRoot(assistTriggerToken: Int, wakeTriggerToken: Int = 0) {
     var guestMode by rememberSaveable {
         mutableStateOf(onboardingPrefs.getBoolean("guest_mode", false))
     }
+    // Shell settings live here (not in the ViewModel) so the theme applies
+    // on every screen — setup, auth, workspace — before any ViewModel exists.
+    // Writes from either repository instance reach the other through the
+    // SharedPreferences listener in JarvisSettingsRepository.
+    val shellSettingsRepo = remember(context) {
+        JarvisSettingsRepository(context.applicationContext)
+    }
+    val shellSettings by shellSettingsRepo.settings.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val isDarkTheme = when (shellSettings.themeMode) {
+        "light" -> false
+        "auto" -> systemDark
+        else -> true
+    }
     // Firebase may be unconfigured (no google-services.json yet): Firebase.auth
     // throws when no default FirebaseApp exists. Treat that as signed out so
     // the app opens instead of crashing at launch.
@@ -201,13 +228,17 @@ private fun JarvisAppRoot(assistTriggerToken: Int, wakeTriggerToken: Int = 0) {
         firebaseAuth?.authStateFlow() ?: kotlinx.coroutines.flow.flowOf(null)
     }.collectAsStateWithLifecycle(initialValue = firebaseAuth?.currentUser)
 
+    // B28: auto sign-in no longer fails silently — one plain-language line.
+    var authNotice by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         if (firebaseAuth != null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
-                onAuthSuccess = {},
-                onUnauthenticated = {},
+                onAuthSuccess = { authNotice = null },
+                onUnauthenticated = {
+                    authNotice = "Signed out — sign in with Google, or continue as a guest, Sir."
+                },
                 scope = scope
             )
         }
@@ -221,103 +252,123 @@ private fun JarvisAppRoot(assistTriggerToken: Int, wakeTriggerToken: Int = 0) {
     val appLockPin = appLockPrefs.getString("app_lock_pin", "") ?: ""
     var appUnlocked by rememberSaveable { mutableStateOf(false) }
 
-    when {
-        !setupCompleted -> {
-            JarvisSetupScreen(
-                initialAgreementAccepted = onboardingPrefs.getBoolean("privacy_accepted", false),
-                onContinueToSignIn = {
-                    onboardingPrefs.edit()
-                        .putBoolean("privacy_accepted", true)
-                        .putBoolean("setup_done", true)
-                        .apply()
-                    setupCompleted = true
-                }
-            )
-        }
-        appLockEnabled && appLockPin.isNotBlank() && !appUnlocked -> {
-            JarvisAppLockScreen(
-                correctPin = appLockPin,
-                onUnlock = { appUnlocked = true }
-            )
-        }
-        currentUser != null -> {
-            val signedInUser = currentUser!!
-            key(signedInUser.uid) {
-                val app = context.applicationContext as Application
-                val creationsRepository = remember(signedInUser.uid) {
-                    JarvisCreationsRepository(app)
-                }
-                val agentViewModel: JarvisAgentViewModel = viewModel(
-                    key = signedInUser.uid,
-                    factory = JarvisAgentViewModel.provideFactory(
-                        application = app,
-                        currentUserId = signedInUser.uid,
-                        creationsRepository = creationsRepository,
-                        userDisplayName = signedInUser.displayName,
-                        userEmail = signedInUser.email,
-                        userPhotoUrl = signedInUser.photoUrl?.toString()
-                    )
+    JarvisTheme(darkTheme = isDarkTheme) {
+        when {
+            !setupCompleted -> {
+                JarvisSetupScreen(
+                    initialAgreementAccepted = onboardingPrefs.getBoolean("privacy_accepted", false),
+                    onContinueToSignIn = {
+                        onboardingPrefs.edit()
+                            .putBoolean("privacy_accepted", true)
+                            .putBoolean("setup_done", true)
+                            .apply()
+                        setupCompleted = true
+                    }
                 )
-                JarvisWorkspaceApp(
-                    assistTriggerToken = assistTriggerToken,
-                    wakeTriggerToken = wakeTriggerToken,
-                    currentUser = signedInUser,
-                    agentViewModel = agentViewModel,
-                    onReopenSetup = { setupCompleted = false },
-                    onSignOut = {
-                        signOut(
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onBeforeSignOut = {},
-                            onSignOutComplete = {
-                                onboardingPrefs.edit().putBoolean("guest_mode", false).apply()
-                                guestMode = false
-                            }
+            }
+            appLockEnabled && appLockPin.isNotBlank() && !appUnlocked -> {
+                JarvisAppLockScreen(
+                    correctPin = appLockPin,
+                    onUnlock = { appUnlocked = true }
+                )
+            }
+            currentUser != null -> {
+                val signedInUser = currentUser!!
+                key(signedInUser.uid) {
+                    val app = context.applicationContext as Application
+                    val creationsRepository = remember(signedInUser.uid) {
+                        JarvisCreationsRepository(app)
+                    }
+                    val agentViewModel: JarvisAgentViewModel = viewModel(
+                        key = signedInUser.uid,
+                        factory = JarvisAgentViewModel.provideFactory(
+                            application = app,
+                            currentUserId = signedInUser.uid,
+                            creationsRepository = creationsRepository,
+                            userDisplayName = signedInUser.displayName,
+                            userEmail = signedInUser.email,
+                            userPhotoUrl = signedInUser.photoUrl?.toString()
                         )
-                    }
-                )
-            }
-        }
-        guestMode -> {
-            key("guest") {
-                val app = context.applicationContext as Application
-                val creationsRepository = remember("guest") {
-                    JarvisCreationsRepository(app)
-                }
-                val agentViewModel: JarvisAgentViewModel = viewModel(
-                    key = "guest",
-                    factory = JarvisAgentViewModel.provideFactory(
-                        application = app,
-                        currentUserId = "guest",
-                        creationsRepository = creationsRepository,
-                        userDisplayName = "Guest",
-                        userEmail = null,
-                        userPhotoUrl = null
                     )
-                )
-                JarvisWorkspaceApp(
-                    assistTriggerToken = assistTriggerToken,
-                    wakeTriggerToken = wakeTriggerToken,
-                    currentUser = null,
-                    isGuest = true,
-                    agentViewModel = agentViewModel,
-                    onReopenSetup = { setupCompleted = false },
-                    onSignOut = {
-                        onboardingPrefs.edit().putBoolean("guest_mode", false).apply()
-                        guestMode = false
-                    }
-                )
-            }
-        }
-        else -> {
-            JarvisAuthScreen(
-                onAuthSuccess = { /* authStateFlow emits signed-in user automatically */ },
-                onBackToSetup = { setupCompleted = false },
-                onContinueAsGuest = {
-                    onboardingPrefs.edit().putBoolean("guest_mode", true).apply()
-                    guestMode = true
+                    JarvisWorkspaceApp(
+                        assistTriggerToken = assistTriggerToken,
+                        wakeTriggerToken = wakeTriggerToken,
+                        currentUser = signedInUser,
+                        agentViewModel = agentViewModel,
+                        settingsRepo = shellSettingsRepo,
+                        onReopenSetup = { setupCompleted = false },
+                        onSignOut = {
+                            signOut(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onBeforeSignOut = {},
+                                onSignOutComplete = {
+                                    onboardingPrefs.edit().putBoolean("guest_mode", false).apply()
+                                    guestMode = false
+                                }
+                            )
+                        }
+                    )
                 }
-            )
+            }
+            guestMode -> {
+                key("guest") {
+                    val app = context.applicationContext as Application
+                    val creationsRepository = remember("guest") {
+                        JarvisCreationsRepository(app)
+                    }
+                    val agentViewModel: JarvisAgentViewModel = viewModel(
+                        key = "guest",
+                        factory = JarvisAgentViewModel.provideFactory(
+                            application = app,
+                            currentUserId = "guest",
+                            creationsRepository = creationsRepository,
+                            userDisplayName = "Guest",
+                            userEmail = null,
+                            userPhotoUrl = null
+                        )
+                    )
+                    JarvisWorkspaceApp(
+                        assistTriggerToken = assistTriggerToken,
+                        wakeTriggerToken = wakeTriggerToken,
+                        currentUser = null,
+                        isGuest = true,
+                        agentViewModel = agentViewModel,
+                        settingsRepo = shellSettingsRepo,
+                        onReopenSetup = { setupCompleted = false },
+                        onSignOut = {
+                            onboardingPrefs.edit().putBoolean("guest_mode", false).apply()
+                            guestMode = false
+                        }
+                    )
+                }
+            }
+            else -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // B28: the one-line sign-in failure message, above the auth screen.
+                    authNotice?.let { notice ->
+                        Surface(
+                            color = JarvisSurfaceElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = JarvisTextPrimary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                    JarvisAuthScreen(
+                        onAuthSuccess = { /* authStateFlow emits signed-in user automatically */ },
+                        onBackToSetup = { setupCompleted = false },
+                        onContinueAsGuest = {
+                            onboardingPrefs.edit().putBoolean("guest_mode", true).apply()
+                            guestMode = true
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -330,6 +381,7 @@ private fun JarvisWorkspaceApp(
     currentUser: FirebaseUser?,
     isGuest: Boolean = false,
     agentViewModel: JarvisAgentViewModel,
+    settingsRepo: JarvisSettingsRepository,
     onReopenSetup: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -349,6 +401,53 @@ private fun JarvisWorkspaceApp(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var currentRoute by rememberSaveable { mutableStateOf(AgentRoute.CHAT) }
+    var showDesktopMode by rememberSaveable { mutableStateOf(false) }
+    var toolsExpanded by rememberSaveable { mutableStateOf(false) }
+    var floatingOrbEnabled by rememberSaveable { mutableStateOf(false) }
+    var pendingFloatingOrbEnable by rememberSaveable { mutableStateOf(false) }
+
+    // Light shell (B29, best effort): the shell surfaces follow themeMode;
+    // screens that read the hardcoded dark vals directly stay dark.
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (agentState.settings.themeMode) {
+        "light" -> false
+        "auto" -> systemDark
+        else -> true
+    }
+    val shellBackground = if (isDark) JarvisNavy else JarvisLightBackground
+    val shellSurface = if (isDark) JarvisSurface else JarvisLightSurface
+    val shellSurfaceElevated = if (isDark) JarvisSurfaceElevated else JarvisLightSurfaceElevated
+    val shellBorder = if (isDark) JarvisBorder else JarvisLightBorder
+    val shellText = if (isDark) JarvisTextPrimary else JarvisLightTextPrimary
+    val shellMuted = if (isDark) JarvisTextMuted else JarvisLightTextMuted
+
+    // P3-6: multi-device sync — standing rules, address name and theme follow
+    // the user to their other devices when signed in. Best effort and
+    // silent: no Firebase app, no account, or no network means "skip".
+    val syncSettings = agentState.settings
+    LaunchedEffect(
+        currentUser?.uid,
+        syncSettings.standingRules,
+        syncSettings.addressName,
+        syncSettings.themeMode
+    ) {
+        val uid = currentUser?.uid ?: return@LaunchedEffect
+        delay(1200)
+        runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) return@runCatching
+            FirebaseFirestore.getInstance()
+                .collection("users").document(uid)
+                .set(
+                    mapOf(
+                        "standingRules" to syncSettings.standingRules,
+                        "addressName" to syncSettings.addressName,
+                        "themeMode" to syncSettings.themeMode,
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )
+        }
+    }
 
     var pendingVoiceAfterMic by rememberSaveable { mutableStateOf(false) }
     var pendingWakeAfterMic by rememberSaveable { mutableStateOf(false) }
@@ -377,11 +476,25 @@ private fun JarvisWorkspaceApp(
         agentViewModel.refreshPermissions()
     }
 
+    // Overlay permission for the floating orb (P2-4): asked once, from the
+    // Tools menu. The result is not trusted — permission is re-checked on
+    // resume, because the settings page may report before the user decides.
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { /* re-checked on resume below */ }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 agentViewModel.refreshPermissions()
+                JarvisBackgroundWork.enqueuePendingTasks(context)
+                if (pendingFloatingOrbEnable && JarvisFloatingOrbService.canDrawOverlays(context)) {
+                    if (JarvisFloatingOrbService.start(context)) {
+                        floatingOrbEnabled = true
+                    }
+                    pendingFloatingOrbEnable = false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -404,18 +517,45 @@ private fun JarvisWorkspaceApp(
         )
     }
 
-    if (currentRoute != AgentRoute.CHAT) {
-        BackHandler {
-            currentRoute = AgentRoute.CHAT
+    fun toggleFloatingOrb() {
+        if (floatingOrbEnabled) {
+            JarvisFloatingOrbService.stop(context)
+            floatingOrbEnabled = false
+        } else if (JarvisFloatingOrbService.canDrawOverlays(context)) {
+            if (JarvisFloatingOrbService.start(context)) {
+                floatingOrbEnabled = true
+            }
+        } else {
+            pendingFloatingOrbEnable = true
+            overlayPermissionLauncher.launch(
+                JarvisFloatingOrbService.overlayPermissionIntent(context)
+            )
         }
+    }
+
+    fun shareInvite() {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "J.A.R.V.I.S — my personal AI agent, built by Arafat. Talk to it, and it works for you."
+            )
+        }
+        runCatching { context.startActivity(Intent.createChooser(send, "Invite")) }
+    }
+
+    if (showDesktopMode) {
+        BackHandler { showDesktopMode = false }
+    } else if (currentRoute != AgentRoute.CHAT) {
+        BackHandler { currentRoute = AgentRoute.CHAT }
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = JarvisSurface,
-                drawerContentColor = JarvisTextPrimary
+                drawerContainerColor = shellSurface,
+                drawerContentColor = shellText
             ) {
                 Column(
                     modifier = Modifier
@@ -431,6 +571,7 @@ private fun JarvisWorkspaceApp(
                         JarvisHologramOrb(
                             size = 38.dp,
                             activeGold = true,
+                            animate = false,
                             voiceRmsProvider = { liveVoiceRmsState.value }
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -443,203 +584,213 @@ private fun JarvisWorkspaceApp(
                             Text(
                                 text = "Full Phone & Multi-AI Suite",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = JarvisTextMuted
+                                color = shellMuted
                             )
                         }
                     }
 
-                    HorizontalDivider(color = JarvisBorder)
+                    HorizontalDivider(color = shellBorder)
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    NavigationDrawerItem(
-                        label = { Text(stringResource(R.string.nav_chat), style = MaterialTheme.typography.titleMedium) },
-                        icon = { JarvisHologramOrb(size = 24.dp, activeGold = true, animate = false) },
-                        selected = currentRoute == AgentRoute.CHAT,
-                        onClick = {
-                            currentRoute = AgentRoute.CHAT
-                            scope.launch { drawerState.close() }
-                        },
-                        colors = NavigationDrawerItemDefaults.colors(
-                            selectedContainerColor = JarvisSurfaceElevated,
-                            selectedIconColor = JarvisGold,
-                            selectedTextColor = JarvisGold,
-                            unselectedContainerColor = JarvisSurface,
-                            unselectedIconColor = JarvisGold,
-                            unselectedTextColor = JarvisTextPrimary
-                        ),
-                        modifier = Modifier.testTag("drawer_nav_chat")
+                    // History — the drawer is the history drawer now (Slice B's
+                    // ChatListScreen is one tap away on "See all chats").
+                    Text(
+                        text = "History",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = JarvisCyan,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_studio),
-                        icon = Icons.Filled.Explore,
-                        selected = currentRoute == AgentRoute.STUDIO,
-                        testTag = "drawer_nav_studio"
-                    ) {
-                        currentRoute = AgentRoute.STUDIO
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_phone_control),
-                        icon = Icons.Filled.PhoneAndroid,
-                        selected = currentRoute == AgentRoute.PHONE_CONTROL,
-                        testTag = "drawer_nav_phone_control"
-                    ) {
-                        agentViewModel.refreshPermissions()
-                        currentRoute = AgentRoute.PHONE_CONTROL
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_smart_home),
-                        icon = Icons.Filled.Home,
-                        selected = currentRoute == AgentRoute.SMART_HOME,
-                        testTag = "drawer_nav_smart_home"
-                    ) {
-                        currentRoute = AgentRoute.SMART_HOME
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_queue),
-                        icon = Icons.Filled.Queue,
-                        selected = currentRoute == AgentRoute.QUEUE,
-                        badgeCount = agentState.pendingTaskCount,
-                        testTag = "drawer_nav_queue"
-                    ) {
-                        currentRoute = AgentRoute.QUEUE
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_connectors),
-                        icon = Icons.Filled.AccountBalance,
-                        selected = currentRoute == AgentRoute.CONNECTORS,
-                        testTag = "drawer_nav_connectors"
-                    ) {
-                        agentViewModel.refreshConnectors()
-                        currentRoute = AgentRoute.CONNECTORS
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_bluetooth),
-                        icon = Icons.Filled.Bluetooth,
-                        selected = currentRoute == AgentRoute.BLUETOOTH,
-                        testTag = "drawer_nav_bluetooth"
-                    ) {
-                        currentRoute = AgentRoute.BLUETOOTH
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_wifi),
-                        icon = Icons.Filled.Wifi,
-                        selected = currentRoute == AgentRoute.WIFI,
-                        testTag = "drawer_nav_wifi"
-                    ) {
-                        currentRoute = AgentRoute.WIFI
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_security),
-                        icon = Icons.Filled.Shield,
-                        selected = currentRoute == AgentRoute.SECURITY,
-                        badgeCount = agentState.shieldState.report.highRiskApps.size,
-                        testTag = "drawer_nav_security"
-                    ) {
-                        currentRoute = AgentRoute.SECURITY
-                        scope.launch { drawerState.close() }
-                    }
-
-                    DrawerNavItem(
-                        label = stringResource(R.string.nav_settings),
-                        icon = Icons.Filled.Settings,
-                        selected = currentRoute == AgentRoute.SETTINGS,
-                        testTag = "drawer_nav_settings"
-                    ) {
-                        currentRoute = AgentRoute.SETTINGS
-                        scope.launch { drawerState.close() }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
+                    val lastMessage = agentState.messages.lastOrNull()
+                    val userCount = agentState.messages.count { it.sender == com.example.agent.MessageSender.USER }
                     Surface(
-                        color = JarvisSurfaceElevated,
-                        border = BorderStroke(1.dp, JarvisBorder),
+                        color = shellSurfaceElevated,
+                        border = BorderStroke(1.dp, shellBorder),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Camera, Mic & Wireless Access",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = JarvisCyan
+                                text = "Current chat",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = shellText
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            (PermissionHelper.cameraAndMicrophonePermissions().toList() +
-                                PermissionHelper.allWirelessPermissions().toList()).forEach { perm ->
-                                val granted = PermissionHelper.isPermissionGranted(context, perm)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (granted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
-                                        contentDescription = null,
-                                        tint = if (granted) JarvisEmerald else JarvisGold,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = PermissionHelper.describePermission(perm),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = JarvisTextPrimary
-                                    )
-                                }
+                            Text(
+                                text = lastMessage?.text?.take(80)?.ifBlank { "No messages yet" }
+                                    ?: "No messages yet",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = shellMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (userCount > 0) {
+                                Text(
+                                    text = "$userCount messages",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = shellMuted
+                                )
                             }
-
-                            if (!agentState.cameraPermissionGranted || !agentState.micPermissionGranted) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
-                                    onClick = {
-                                        cameraAndMicLauncher.launch(PermissionHelper.cameraAndMicrophonePermissions())
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = JarvisGold,
-                                        contentColor = JarvisNavy
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(42.dp)
-                                        .testTag("drawer_grant_camera_mic_button")
-                                ) {
-                                    Text("Grant Camera & Mic", fontWeight = FontWeight.Bold)
-                                }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    currentRoute = AgentRoute.CHAT_LIST
+                                    scope.launch { drawerState.close() }
+                                },
+                                border = BorderStroke(1.dp, JarvisCyan.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                                    .testTag("drawer_see_all_chats_button")
+                            ) {
+                                Text("See all chats", color = JarvisCyan, style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                    }
 
-                            if (!agentState.wirelessPermissionsGranted) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
-                                    onClick = {
-                                        wirelessPermissionLauncher.launch(
-                                            PermissionHelper.allWirelessPermissions()
-                                        )
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = JarvisCyan,
-                                        contentColor = JarvisNavy
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(42.dp)
-                                        .testTag("drawer_grant_wireless_button")
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Tools — Studio / Phone Control / Smart Home / Queue /
+                    // Connectors / Bluetooth / Wi-Fi / Security live behind
+                    // this one menu now, not as primary navigation.
+                    Surface(
+                        color = shellSurfaceElevated,
+                        border = BorderStroke(1.dp, shellBorder),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { toolsExpanded = !toolsExpanded }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                    .testTag("drawer_tools_header")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Widgets,
+                                    contentDescription = null,
+                                    tint = JarvisGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Tools",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = shellText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = if (toolsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (toolsExpanded) "Collapse tools" else "Expand tools",
+                                    tint = shellMuted
+                                )
+                            }
+                            if (toolsExpanded) {
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_studio),
+                                    icon = Icons.Filled.Explore,
+                                    selected = currentRoute == AgentRoute.STUDIO,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_studio"
                                 ) {
-                                    Text("Grant Wireless", fontWeight = FontWeight.Bold)
+                                    currentRoute = AgentRoute.STUDIO
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_phone_control),
+                                    icon = Icons.Filled.PhoneAndroid,
+                                    selected = currentRoute == AgentRoute.PHONE_CONTROL,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_phone_control"
+                                ) {
+                                    agentViewModel.refreshPermissions()
+                                    currentRoute = AgentRoute.PHONE_CONTROL
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_smart_home),
+                                    icon = Icons.Filled.Home,
+                                    selected = currentRoute == AgentRoute.SMART_HOME,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_smart_home"
+                                ) {
+                                    currentRoute = AgentRoute.SMART_HOME
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_queue),
+                                    icon = Icons.Filled.Queue,
+                                    selected = currentRoute == AgentRoute.QUEUE,
+                                    badgeCount = agentState.pendingTaskCount,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_queue"
+                                ) {
+                                    currentRoute = AgentRoute.QUEUE
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_connectors),
+                                    icon = Icons.Filled.AccountBalance,
+                                    selected = currentRoute == AgentRoute.CONNECTORS,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_connectors"
+                                ) {
+                                    agentViewModel.refreshConnectors()
+                                    currentRoute = AgentRoute.CONNECTORS
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_bluetooth),
+                                    icon = Icons.Filled.Bluetooth,
+                                    selected = currentRoute == AgentRoute.BLUETOOTH,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_bluetooth"
+                                ) {
+                                    currentRoute = AgentRoute.BLUETOOTH
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_wifi),
+                                    icon = Icons.Filled.Wifi,
+                                    selected = currentRoute == AgentRoute.WIFI,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_wifi"
+                                ) {
+                                    currentRoute = AgentRoute.WIFI
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = stringResource(R.string.nav_security),
+                                    icon = Icons.Filled.Shield,
+                                    selected = currentRoute == AgentRoute.SECURITY,
+                                    badgeCount = agentState.shieldState.report.highRiskApps.size,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_security"
+                                ) {
+                                    currentRoute = AgentRoute.SECURITY
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = "Desktop Mode",
+                                    icon = Icons.Filled.DesktopWindows,
+                                    selected = showDesktopMode,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_desktop_mode"
+                                ) {
+                                    showDesktopMode = true
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = if (floatingOrbEnabled) "Floating Orb • On" else "Floating Orb",
+                                    icon = Icons.Filled.Circle,
+                                    selected = floatingOrbEnabled,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_floating_orb"
+                                ) {
+                                    toggleFloatingOrb()
+                                    scope.launch { drawerState.close() }
                                 }
                             }
                         }
@@ -647,8 +798,8 @@ private fun JarvisWorkspaceApp(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
-                        color = JarvisSurfaceElevated,
-                        border = BorderStroke(1.dp, JarvisBorder),
+                        color = shellSurfaceElevated,
+                        border = BorderStroke(1.dp, shellBorder),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -668,13 +819,13 @@ private fun JarvisWorkspaceApp(
                                     Text(
                                         text = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: if (isGuest) "Guest" else "Google Account",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = JarvisTextPrimary
+                                        color = shellText
                                     )
                                     currentUser?.email?.let { mail ->
                                         Text(
                                             text = mail,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = JarvisTextMuted
+                                            color = shellMuted
                                         )
                                     }
                                     Text(
@@ -735,98 +886,135 @@ private fun JarvisWorkspaceApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .imePadding(),
-                containerColor = JarvisNavy,
+                containerColor = shellBackground,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
-                    JarvisBottomNavPill(
-                        currentRoute = currentRoute,
-                        onNavigate = { currentRoute = it },
-                        onNewChat = {
-                            agentViewModel.startNewChat()
-                            currentRoute = AgentRoute.CHAT
-                        }
-                    )
+                    if (!showDesktopMode) {
+                        JarvisBottomNavPill(
+                            currentRoute = currentRoute,
+                            isDark = isDark,
+                            onNavigate = { currentRoute = it },
+                            onNewChat = {
+                                agentViewModel.startNewChat()
+                                currentRoute = AgentRoute.CHAT
+                            }
+                        )
+                    }
                 },
                 topBar = {
-                    CenterAlignedTopAppBar(
-                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                            containerColor = JarvisNavy,
-                            titleContentColor = JarvisTextPrimary
-                        ),
-                        navigationIcon = {
-                            IconButton(
-                                onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("open_drawer_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Menu,
-                                    contentDescription = "Open navigation menu",
-                                    tint = JarvisTextPrimary
-                                )
-                            }
-                        },
-                        title = {
-                            val isWorking = agentState.isProcessing ||
-                                agentState.voicePhase == VoicePhase.COMMAND_LISTENING ||
-                                agentState.voicePhase == VoicePhase.SPEAKING
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.testTag("top_jarvis_title")
-                            ) {
-                                JarvisHologramOrb(
-                                    size = 28.dp,
-                                    activeGold = isWorking,
-                                    animate = isWorking,
-                                    voiceRmsProvider = { liveVoiceRmsState.value }
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = "Jarvis",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = JarvisTextPrimary,
-                                        maxLines = 1
+                    if (!showDesktopMode) {
+                        CenterAlignedTopAppBar(
+                            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                                containerColor = shellBackground,
+                                titleContentColor = shellText
+                            ),
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("open_drawer_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Menu,
+                                        contentDescription = "Open navigation menu",
+                                        tint = shellText
                                     )
-                                    Text(
-                                        text = when {
-                                            isWorking && agentState.isProcessing -> "Working…"
-                                            agentState.voicePhase == VoicePhase.COMMAND_LISTENING -> "Listening…"
-                                            agentState.voicePhase == VoicePhase.SPEAKING -> "Speaking…"
-                                            !agentState.isOnline || agentState.settings.offlineIsolationMode -> "Offline"
-                                            else -> "Your AI Agent"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = JarvisTextMuted,
-                                        maxLines = 1
+                                }
+                            },
+                            title = {
+                                val isWorking = agentState.isProcessing ||
+                                    agentState.voicePhase == VoicePhase.COMMAND_LISTENING ||
+                                    agentState.voicePhase == VoicePhase.SPEAKING
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.testTag("top_jarvis_title")
+                                ) {
+                                    JarvisHologramOrb(
+                                        size = 28.dp,
+                                        activeGold = isWorking,
+                                        animate = isWorking,
+                                        voiceRmsProvider = { liveVoiceRmsState.value }
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column {
+                                        Text(
+                                            text = "Jarvis",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = shellText,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = when {
+                                                isWorking && agentState.isProcessing -> "Working…"
+                                                agentState.voicePhase == VoicePhase.COMMAND_LISTENING -> "Listening…"
+                                                agentState.voicePhase == VoicePhase.SPEAKING -> "Speaking…"
+                                                !agentState.isOnline || agentState.settings.offlineIsolationMode -> "Offline"
+                                                else -> "Your AI Agent"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = shellMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { shareInvite() },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("invite_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = "Invite",
+                                        tint = shellText
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { currentRoute = AgentRoute.SETTINGS },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("top_settings_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = "Settings",
+                                        tint = shellText
                                     )
                                 }
                             }
-                        },
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                agentViewModel.startNewChat()
-                                currentRoute = AgentRoute.CHAT
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("new_chat_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AddComment,
-                                contentDescription = stringResource(R.string.chat_new),
-                                tint = JarvisTextPrimary
-                            )
-                        }
+                        )
                     }
-                )
-            }
-        ) { innerPadding ->
-            val screenModifier = Modifier.padding(innerPadding)
-            when (currentRoute) {
+                }
+            ) { innerPadding ->
+                val screenModifier = Modifier.padding(innerPadding)
+                if (showDesktopMode) {
+                    JarvisDesktopModeScreen(
+                        onBack = { showDesktopMode = false },
+                        onOpenChat = {
+                            showDesktopMode = false
+                            currentRoute = AgentRoute.CHAT
+                        },
+                        onOpenAgentBoard = {
+                            showDesktopMode = false
+                            currentRoute = AgentRoute.AGENT_BOARD
+                        },
+                        onOpenSettings = {
+                            showDesktopMode = false
+                            currentRoute = AgentRoute.SETTINGS
+                        },
+                        onStartVoice = {
+                            showDesktopMode = false
+                            currentRoute = AgentRoute.AGENT_BOARD
+                            agentViewModel.startOrInterruptLiveVoice()
+                        },
+                        modifier = screenModifier
+                    )
+                } else {
+                    when (currentRoute) {
                 AgentRoute.CHAT -> JarvisChatScreen(
                     uiState = agentState,
                     onSendMessage = agentViewModel::sendMessage,
@@ -849,6 +1037,10 @@ private fun JarvisWorkspaceApp(
                     },
                     onDismissVoiceNotice = agentViewModel::dismissVoiceNotice,
                     onStopGeneration = agentViewModel::stopGeneration,
+                    onRegenerate = agentViewModel::regenerateLastReply,
+                    onRetryMessage = agentViewModel::retryMessage,
+                    onFeedback = agentViewModel::setMessageFeedback,
+                    messageFeedback = agentState.messageFeedback,
                     modifier = screenModifier,
                     voiceRmsProvider = { liveVoiceRmsState.value }
                 )
@@ -856,13 +1048,23 @@ private fun JarvisWorkspaceApp(
                 AgentRoute.AGENT_BOARD -> JarvisAgentBoardScreen(
                     uiState = agentState,
                     onToggleLiveVoice = agentViewModel::startOrInterruptLiveVoice,
+                    onSendCommand = { text -> agentViewModel.sendMessage(text) },
+                    onRetryTask = agentViewModel::retryQueueTask,
+                    onDeleteTask = agentViewModel::deleteQueueTask,
+                    onCancelTask = agentViewModel::cancelQueueTask,
+                    onRefreshNews = agentViewModel::refreshTodayNews,
                     modifier = screenModifier,
                     voiceRmsProvider = { liveVoiceRmsState.value }
                 )
 
                 AgentRoute.CHAT_LIST -> JarvisChatListScreen(
-                    messages = agentState.messages,
-                    onOpenChat = { currentRoute = AgentRoute.CHAT },
+                    conversations = agentState.conversations,
+                    currentConversationId = agentState.currentConversationId,
+                    onOpenConversation = { id ->
+                        agentViewModel.loadConversation(id)
+                        currentRoute = AgentRoute.CHAT
+                    },
+                    onDeleteConversation = agentViewModel::deleteConversation,
                     onNewChat = {
                         agentViewModel.startNewChat()
                         currentRoute = AgentRoute.CHAT
@@ -1033,6 +1235,21 @@ private fun JarvisWorkspaceApp(
                     onSaveGeminiApiKey = agentViewModel::setGeminiApiKey,
                     onSaveOpenAiApiKey = agentViewModel::setOpenAiApiKey,
                     onSaveAnthropicApiKey = agentViewModel::setAnthropicApiKey,
+                    onSaveElevenLabsApiKey = settingsRepo::setElevenLabsApiKey,
+                    onSaveStandingRules = settingsRepo::setStandingRules,
+                    onSetThemeMode = settingsRepo::setThemeMode,
+                    onSetCharacterStyle = settingsRepo::setCharacterStyle,
+                    onToggleMorningBriefing = { enabled ->
+                        // Slice B owns the schedule (8:00 default) and the
+                        // persisted choice; keep the settings-model copy in
+                        // sync too, and cancel the daily work when switched off.
+                        agentViewModel.setMorningBriefingEnabled(enabled)
+                        if (!enabled) {
+                            JarvisBackgroundWork.cancelDaily(context)
+                        }
+                        settingsRepo.setMorningBriefingEnabled(enabled)
+                    },
+                    morningBriefingEnabled = agentState.morningBriefingEnabled,
                     onToggleWakeWord = agentViewModel::toggleWakeWord,
                     onRequestMicPermission = {
                         pendingVoiceAfterMic = false
@@ -1054,25 +1271,31 @@ private fun JarvisWorkspaceApp(
                     isOnline = agentState.isOnline,
                     modifier = screenModifier
                 )
+                    }
+                }
             }
         }
         }
     }
-}
 
 /**
- * Bottom navigation pill (NUSU-style): Home (agent board), Chat, big center
- * mic for live voice, Settings, Updates (task queue).
+ * Bottom navigation pill (Muse-style 5-icon bar): Agent | Chat | New Chat
+ * (centre, raised) | Chat List | Settings. Chat-first — launching the app
+ * always lands on Chat.
  */
 @Composable
 private fun JarvisBottomNavPill(
     currentRoute: AgentRoute,
+    isDark: Boolean = true,
     onNavigate: (AgentRoute) -> Unit,
     onNewChat: () -> Unit
 ) {
+    val barSurface = if (isDark) JarvisSurface else JarvisLightSurface
+    val barBorder = if (isDark) JarvisBorder else JarvisLightBorder
+    val barMuted = if (isDark) JarvisTextMuted else JarvisLightTextMuted
     Surface(
-        color = JarvisSurface,
-        border = BorderStroke(1.dp, JarvisBorder),
+        color = barSurface,
+        border = BorderStroke(1.dp, barBorder),
         shape = RoundedCornerShape(28.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -1095,13 +1318,13 @@ private fun JarvisBottomNavPill(
                 Icon(
                     imageVector = Icons.Filled.Home,
                     contentDescription = "Agent mode",
-                    tint = if (currentRoute == AgentRoute.AGENT_BOARD) JarvisGold else JarvisTextMuted,
+                    tint = if (currentRoute == AgentRoute.AGENT_BOARD) JarvisGold else barMuted,
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = "Agent",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (currentRoute == AgentRoute.AGENT_BOARD) JarvisGold else JarvisTextMuted
+                    color = if (currentRoute == AgentRoute.AGENT_BOARD) JarvisGold else barMuted
                 )
             }
             Column(
@@ -1114,13 +1337,13 @@ private fun JarvisBottomNavPill(
                 Icon(
                     imageVector = Icons.Filled.Chat,
                     contentDescription = "Chat mode",
-                    tint = if (currentRoute == AgentRoute.CHAT) JarvisGold else JarvisTextMuted,
+                    tint = if (currentRoute == AgentRoute.CHAT) JarvisGold else barMuted,
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = "Chat",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (currentRoute == AgentRoute.CHAT) JarvisGold else JarvisTextMuted
+                    color = if (currentRoute == AgentRoute.CHAT) JarvisGold else barMuted
                 )
             }
             Column(
@@ -1153,25 +1376,6 @@ private fun JarvisBottomNavPill(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .testTag("bottom_nav_settings")
-                    .clickable { onNavigate(AgentRoute.SETTINGS) }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Settings",
-                    tint = if (currentRoute == AgentRoute.SETTINGS) JarvisGold else JarvisTextMuted,
-                    modifier = Modifier.size(24.dp)
-                )
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (currentRoute == AgentRoute.SETTINGS) JarvisGold else JarvisTextMuted
-                )
-            }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
                     .testTag("bottom_nav_chat_list")
                     .clickable { onNavigate(AgentRoute.CHAT_LIST) }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -1179,13 +1383,32 @@ private fun JarvisBottomNavPill(
                 Icon(
                     imageVector = Icons.Filled.List,
                     contentDescription = "Chat list",
-                    tint = if (currentRoute == AgentRoute.CHAT_LIST) JarvisGold else JarvisTextMuted,
+                    tint = if (currentRoute == AgentRoute.CHAT_LIST) JarvisGold else barMuted,
                     modifier = Modifier.size(24.dp)
                 )
                 Text(
                     text = "Chat List",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (currentRoute == AgentRoute.CHAT_LIST) JarvisGold else JarvisTextMuted
+                    color = if (currentRoute == AgentRoute.CHAT_LIST) JarvisGold else barMuted
+                )
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .testTag("bottom_nav_settings")
+                    .clickable { onNavigate(AgentRoute.SETTINGS) }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Settings",
+                    tint = if (currentRoute == AgentRoute.SETTINGS) JarvisGold else barMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (currentRoute == AgentRoute.SETTINGS) JarvisGold else barMuted
                 )
             }
         }
@@ -1199,8 +1422,13 @@ private fun DrawerNavItem(
     selected: Boolean,
     testTag: String,
     badgeCount: Int = 0,
+    isDark: Boolean = true,
     onClick: () -> Unit
 ) {
+    val container = if (isDark) JarvisSurfaceElevated else JarvisLightSurfaceElevated
+    val unselectedContainer = if (isDark) JarvisSurface else JarvisLightSurface
+    val unselectedText = if (isDark) JarvisTextPrimary else JarvisLightTextPrimary
+    val unselectedIcon = if (isDark) JarvisTextMuted else JarvisLightTextMuted
     NavigationDrawerItem(
         label = { Text(label, style = MaterialTheme.typography.titleMedium) },
         icon = { Icon(icon, contentDescription = null) },
@@ -1214,12 +1442,12 @@ private fun DrawerNavItem(
         selected = selected,
         onClick = onClick,
         colors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = JarvisSurfaceElevated,
+            selectedContainerColor = container,
             selectedIconColor = JarvisCyan,
             selectedTextColor = JarvisCyan,
-            unselectedContainerColor = JarvisSurface,
-            unselectedIconColor = JarvisTextMuted,
-            unselectedTextColor = JarvisTextPrimary
+            unselectedContainerColor = unselectedContainer,
+            unselectedIconColor = unselectedIcon,
+            unselectedTextColor = unselectedText
         ),
         modifier = Modifier.testTag(testTag)
     )

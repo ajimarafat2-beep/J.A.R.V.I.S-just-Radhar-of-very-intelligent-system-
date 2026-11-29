@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -41,7 +40,6 @@ import kotlin.math.sin
 private val OrbTiltAngles = floatArrayOf(0f, 58f, 118f)
 private val OrbNucleusHighlight = Color(0xFFFFF9C4)
 private val OrbCream = Color(0xFFFFF8E1)
-private val OrbParticleLight = Color(0xFFFFF59D)
 private val OrbDarkAmber = Color(0xFF7A4E00).copy(alpha = 0.85f)
 
 /**
@@ -58,12 +56,14 @@ fun JarvisHologramOrb(
     voiceRmsProvider: (() -> Float)? = null,
     animate: Boolean = true
 ) {
+    // B16: idle is the settled brand cyan (#00E5FF); gold only while Jarvis
+    // is working / listening / speaking (activeGold = true).
     val primaryCore by animateColorAsState(
-        targetValue = if (activeGold) Color(0xFFFFEA00) else Color(0xFFFFD600),
+        targetValue = if (activeGold) Color(0xFFFFEA00) else JarvisCyan,
         label = "core_primary"
     )
     val rimAccent by animateColorAsState(
-        targetValue = if (activeGold) Color(0xFFFFF176) else Color(0xFFFFB300),
+        targetValue = if (activeGold) Color(0xFFFFF176) else JarvisCyanDim,
         label = "core_rim"
     )
     val rmsSmooth by animateFloatAsState(
@@ -72,34 +72,47 @@ fun JarvisHologramOrb(
         label = "rms_smooth"
     )
 
-    val transition = rememberInfiniteTransition(label = "ultron_gold_core")
-    val spinPrimary = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (activeGold) 4200 else 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spin_primary"
-    )
-    val spinCounter = transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (activeGold) 3200 else 6500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "spin_counter"
-    )
-    val breathe = transition.animateFloat(
-        initialValue = 0.86f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breathe"
-    )
+    // B27: the infinite spin/breathe transition is only created when the orb
+    // is actually animating. Small/avatar orbs and idle orbs pass
+    // animate = false, so they cost no continuous GPU/battery work.
+    // The transition lives inside the `if (animate)` branch on purpose —
+    // when animate is false no rememberInfiniteTransition exists at all.
+    var spinPrimaryValue = 0f
+    var spinCounterValue = 0f
+    var breatheValue = 1f
+    if (animate) {
+        val transition = rememberInfiniteTransition(label = "ultron_gold_core")
+        val spinPrimary by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (activeGold) 4200 else 9000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "spin_primary"
+        )
+        val spinCounter by transition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (activeGold) 3200 else 6500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "spin_counter"
+        )
+        val breathe by transition.animateFloat(
+            initialValue = 0.86f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "breathe"
+        )
+        spinPrimaryValue = spinPrimary
+        spinCounterValue = spinCounter
+        breatheValue = breathe
+    }
 
     Box(
         modifier = modifier
@@ -133,13 +146,25 @@ fun JarvisHologramOrb(
                     center.x - baseNucleusRadius * 0.28f,
                     center.y - baseNucleusRadius * 0.28f
                 )
+                // Molten nucleus: gold when active, cyan plasma when idle.
+                // Derived from primaryCore/rimAccent (animated state), so the
+                // draw cache invalidates whenever the orb changes state.
                 val nucleusBrush = Brush.radialGradient(
-                    colors = listOf(
-                        OrbNucleusHighlight,
-                        primaryCore,
-                        JarvisGoldDim,
-                        OrbDarkAmber
-                    ),
+                    colors = if (activeGold) {
+                        listOf(
+                            OrbNucleusHighlight,
+                            primaryCore,
+                            JarvisGoldDim,
+                            OrbDarkAmber
+                        )
+                    } else {
+                        listOf(
+                            Color.White,
+                            primaryCore,
+                            Color(0xFF0097A7),
+                            Color(0xFF00363F)
+                        )
+                    },
                     center = nucleusHighlightOffset,
                     radius = baseNucleusRadius * 1.65f
                 )
@@ -161,9 +186,9 @@ fun JarvisHologramOrb(
 
                 onDrawBehind {
                     val rms = (voiceRmsProvider?.invoke() ?: rmsSmooth).coerceIn(0f, 1f)
-                    val curSpinPrimary = if (animate) spinPrimary.value else 0f
-                    val curSpinCounter = if (animate) spinCounter.value else 0f
-                    val curBreathe = if (animate) breathe.value else 1f
+                    val curSpinPrimary = spinPrimaryValue
+                    val curSpinCounter = spinCounterValue
+                    val curBreathe = breatheValue
                     val audioBoost = 1f + rms * 0.34f
                     val tendrilStroke = if (rms > 0.01f) {
                         Stroke(width = strokeBase * (0.85f + rms * 0.35f))
@@ -224,7 +249,7 @@ fun JarvisHologramOrb(
                             val px = center.x + cos(theta) * orbitR
                             val py = center.y + sin(theta) * orbitR
                             drawCircle(
-                                color = if (i % 2 == 0) OrbParticleLight else rimAccent,
+                                color = if (i % 2 == 0) rimAccent else primaryCore,
                                 radius = pRadius,
                                 center = Offset(px, py)
                             )
@@ -269,15 +294,6 @@ fun JarvisEdgeBorderOverlay(
                 ),
                 label = "edge_flow_phase"
             )
-            val edgeColors = remember {
-                listOf(
-                    JarvisGold,
-                    JarvisCyan,
-                    Color(0xFFFF9100),
-                    JarvisCyanDim,
-                    JarvisGold
-                )
-            }
 
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val curAlpha = alphaAnim.value
@@ -290,6 +306,15 @@ fun JarvisEdgeBorderOverlay(
                 val dx = cos(angleRad) * size.width * 0.45f
                 val dy = sin(angleRad) * size.height * 0.45f
 
+                // P1-24: while Jarvis speaks the edge light cycles
+                // blue -> pink -> purple instead of staying gold/cyan.
+                val hue = edgeLightHue(flowPhase.value)
+                val edgeColors = listOf(
+                    Color.hsv(hue, 0.85f, 1f),
+                    Color.hsv((hue + 45f) % 360f, 0.9f, 1f),
+                    Color.hsv((hue + 90f) % 360f, 0.85f, 1f),
+                    Color.hsv(hue, 0.85f, 1f)
+                )
                 val brush = Brush.linearGradient(
                     colors = edgeColors,
                     start = Offset(center.x - dx, center.y - dy),
@@ -312,6 +337,19 @@ fun JarvisEdgeBorderOverlay(
             }
         }
     }
+}
+
+/**
+ * P1-24: edge-light hue cycle — blue (210°) -> pink (330°) -> purple (275°)
+ * -> blue, over one 360° flow lap.
+ */
+private fun edgeLightHue(flowDegrees: Float): Float {
+    val phase = ((flowDegrees % 360f) + 360f) % 360f / 360f
+    val keys = floatArrayOf(210f, 330f, 275f, 210f)
+    val segment = (phase * 3f).coerceIn(0f, 2.999f)
+    val idx = segment.toInt()
+    val frac = segment - idx
+    return keys[idx] + (keys[idx + 1] - keys[idx]) * frac
 }
 
 /**

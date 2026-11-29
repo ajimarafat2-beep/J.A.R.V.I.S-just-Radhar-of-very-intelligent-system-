@@ -142,6 +142,24 @@ class OfflineTaskManager(
         )
     }
 
+    /**
+     * P1-4 — checkpoint: save progress after each step of a multi-step task.
+     * When the network returns, the flush resumes from this checkpoint
+     * instead of starting the task over.
+     */
+    suspend fun saveCheckpoint(taskId: Long, step: String, completedSteps: Int, totalSteps: Int) {
+        val existing = dao.getTaskById(taskId) ?: return
+        dao.updateTask(
+            existing.copy(
+                checkpointStep = step,
+                completedSteps = completedSteps,
+                totalSteps = totalSteps
+            )
+        )
+    }
+
+    suspend fun getCheckpoint(taskId: Long): OfflineTaskEntity? = dao.getTaskById(taskId)
+
     suspend fun retryTask(id: Long) {
         val existing = dao.getTaskById(id) ?: return
         dao.updateTask(
@@ -196,9 +214,14 @@ class OfflineTaskManager(
 
     private suspend fun flushPendingTasks() = flushMutex.withLock {
         if (!canExecuteOnlineNow()) return@withLock
-        val pending = dao.getTasksByStatus(TaskStatus.PENDING_NETWORK)
+        // P1-4 — resume: tasks interrupted mid-run (RUNNING) are picked up
+        // again from their saved checkpoint, not restarted from scratch.
+        val pending = dao.getTasksByStatus(TaskStatus.PENDING_NETWORK) +
+            dao.getTasksByStatus(TaskStatus.RUNNING)
         for (task in pending) {
             if (!canExecuteOnlineNow()) break
+            val resumedFromCheckpoint = task.status == TaskStatus.RUNNING &&
+                task.checkpointStep.isNotBlank()
             val running = task.copy(status = TaskStatus.RUNNING)
             dao.updateTask(running)
 
@@ -206,7 +229,11 @@ class OfflineTaskManager(
                 val summary = executeNetworkTask(running)
                 val done = running.copy(
                     status = TaskStatus.COMPLETED,
-                    resultSummary = summary,
+                    resultSummary = if (resumedFromCheckpoint) {
+                        "Resumed from checkpoint (step ${task.completedSteps}/${task.totalSteps}: ${task.checkpointStep}). $summary"
+                    } else {
+                        summary
+                    },
                     completedAtMillis = System.currentTimeMillis()
                 )
                 dao.updateTask(done)

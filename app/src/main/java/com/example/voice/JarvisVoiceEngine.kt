@@ -452,7 +452,8 @@ class JarvisVoiceEngine(
                             if (inlineCommand != null) {
                                 // One-breath "Hey Jarvis <command>" — execute immediately without asking again
                                 liveSessionActive = currentSettings.liveVoiceChatEnabled
-                                onTranscriptReady(inlineCommand)
+                                // P1-21: clean the dictation (punctuation, fillers) before it reaches chat.
+                                onTranscriptReady(cleanupDictation(inlineCommand))
                             } else {
                                 val address = currentSettings.addressName.ifBlank { "Sir" }
                                 val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -495,7 +496,7 @@ class JarvisVoiceEngine(
                             }
                             return
                         }
-                        onTranscriptReady(text)
+                        onTranscriptReady(cleanupDictation(text))
                     }
                 }
 
@@ -526,7 +527,8 @@ class JarvisVoiceEngine(
         runCatching { speechRecognizer?.startListening(intent) }
             .onFailure {
                 _phase.value = VoicePhase.IDLE
-                onVoiceError("Unable to start SpeechRecognizer: ${it.localizedMessage ?: "unknown error"}")
+                // B25: never surface a raw technical message to the user.
+                onVoiceError("Voice listening could not start — please try again, Sir.")
             }
     }
 
@@ -538,6 +540,9 @@ class JarvisVoiceEngine(
             AppLanguage.AUTO -> when {
                 Regex("[\\u0980-\\u09FF]").containsMatchIn(text) -> Locale("bn", "BD")
                 Regex("[\\u0900-\\u097F]").containsMatchIn(text) -> Locale("hi", "IN")
+                // B22: Banglish — Bengali written in Latin letters — is read
+                // with a Bengali voice, not an English one.
+                isBanglish(text) -> Locale("bn", "BD")
                 else -> Locale.US
             }
         }
@@ -560,6 +565,111 @@ class JarvisVoiceEngine(
 
     companion object {
         private const val TAG = "JarvisVoiceEngine"
+
+        /**
+         * B22 — common Bengali words written in Latin letters (Banglish).
+         * Unicode-range checks alone miss these entirely, so AUTO language
+         * detection also matches this list: two or more Banglish words (or
+         * one long distinctive one) means Bengali, read with a Bengali voice.
+         */
+        private val BANGLISH_WORDS = setOf(
+            "ami", "tumi", "apni", "tui", "se", "tara", "amra", "tomra",
+            "kemon", "kemne", "kemonacho", "kemonachho", "bhalo", "bhalobasha",
+            "bhaloacho", "kharap", "ki", "keno", "kothay", "kobe", "kivabe",
+            "amar", "tomar", "aponar", "amader", "tomader", "tar", "tader",
+            "koro", "korbo", "korcho", "korben", "korte", "korechi", "korlam",
+            "dao", "dibo", "debo", "daw", "nibo", "nebo", "chai", "chay",
+            "bolo", "bolbo", "bolchi", "bolben", "shuno", "shuncho", "shunlam",
+            "khabar", "kheyechi", "khabe", "khacchi", "ajke", "kalke", "porshu",
+            "aj", "kal", "ekhon", "tokhon", "kokhon", "ekhane", "okhane",
+            "dhonnobad", "shukriya", "onugroho", "dukkhito", "maaf",
+            "naam", "basha", "bari", "phone", "gaan", "gan", "chalao", "bajao",
+            "khulo", "bondho", "dekhao", "pathao", "likho", "poro", "shikho",
+            "cholo", "asho", "jao", "thako", "boso", "utho", "ghumao", "uthlam",
+            "onek", "ektu", "khub", "beshi", "kom", "shob", "kichu", "kono",
+            "ar", "na", "ha", "hyan", "thik", "ache", "nei", "hobe", "hocche",
+            "lagbe", "parbo", "parbe", "parina", "janina", "bujhi", "bujhlam",
+            "sokal", "dupur", "bikal", "sondha", "raat", "din", "mash", "bochor",
+            "shomoy", "kaj", "kotha", "golpo", "khobor", "abohawa", "brishti",
+            "roddur", "thanda", "gorom", "bhat", "mach", "mangsho", "dim", "cha",
+            "pani", "taka", "daam", "kinbo", "bazar", "rasta", "ghurte", "khelte"
+        )
+
+        /** Distinctive long Banglish words that alone are enough to detect Banglish. */
+        private val BANGLISH_STRONG_WORDS = setOf(
+            "dhonnobad", "bhalobasha", "kemonacho", "kemonachho", "bhaloacho",
+            "dukkhito", "onugroho", "shukriya", "kemon", "bhalo", "khabar"
+        )
+
+        /**
+         * B22: true when Latin-script text is Bengali written phonetically.
+         * Two or more listed words, or one long distinctive word, count as
+         * Banglish; a single short word (e.g. "ki", "ami") on its own does
+         * not, so English names and short English replies stay English.
+         */
+        fun isBanglish(text: String): Boolean {
+            val tokens = text.lowercase(Locale.US)
+                .split(Regex("[^a-z]+"))
+                .filter { it.isNotBlank() }
+            if (tokens.isEmpty()) return false
+            val hits = tokens.filter { it in BANGLISH_WORDS }
+            if (hits.size >= 2) return true
+            if (hits.size == 1) {
+                val word = hits.first()
+                if (word in BANGLISH_STRONG_WORDS && word.length >= 5) return true
+                // One Banglish word + a Bengali-flavoured ending ("-ta", "-te",
+                // "-chi", "-bo", "-lam") on a neighbouring token also counts.
+                if (tokens.any { it.endsWith("chi") || it.endsWith("lam") || it.endsWith("bo") }) return true
+            }
+            return false
+        }
+
+        /**
+         * P1-21 — dictation cleanup (Aqua Voice / Superwhisper style).
+         * Runs on the final transcript BEFORE it reaches `onTranscriptReady`:
+         * drops filler words (um, uh, "mane", "iye"), fixes spacing around
+         * punctuation, collapses repeats/whitespace, capitalises sentence
+         * starts, and ends with a full stop when the sentence has none.
+         * Bengali/Hindi script is left untouched apart from spacing/fillers.
+         */
+        fun cleanupDictation(raw: String): String {
+            var text = raw.trim()
+            if (text.isEmpty()) return text
+            val fillers = Regex(
+                "\\b(um+|uh+|erm+|hmm+|ah+|oh+|mane|mane hocche|iye|asha|arra)\\b",
+                RegexOption.IGNORE_CASE
+            )
+            text = fillers.replace(text, " ")
+            // Collapse a word repeated 3+ times in a row ("the the the" -> "the").
+            text = Regex("\\b(\\w+)(\\s+\\1\\b){2,}", RegexOption.IGNORE_CASE)
+                .replace(text) { it.groupValues[1] }
+            text = text.replace(Regex("\\s+([,.!?।])"), "$1")
+                .replace(Regex("([,.!?।])([^\\s])"), "$1 $2")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (text.isEmpty()) return text
+            // Capitalise the first letter of each Latin-script sentence.
+            val sb = StringBuilder(text)
+            var sentenceStart = true
+            for (i in sb.indices) {
+                val c = sb[i]
+                if (sentenceStart && c.isLetter() && c.code < 128) {
+                    sb.setCharAt(i, c.uppercaseChar())
+                    sentenceStart = false
+                } else if (c == '.' || c == '!' || c == '?' || c == '।') {
+                    sentenceStart = true
+                } else if (!c.isWhitespace()) {
+                    sentenceStart = false
+                }
+            }
+            text = sb.toString()
+            val last = text.last()
+            if (last !in setOf('.', '!', '?', '।', ':', ';', ',', '—', '-')) {
+                text += "."
+            }
+            return text
+        }
+
 
         fun normalizeRmsDb(rmsdB: Float): Float {
             return ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)

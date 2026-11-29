@@ -17,6 +17,9 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
+    <!-- Overlay permission for the floating mini orb (Slice C, P2-4) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Always-On Security Shield, Virus Scanner & Package Removal Confirmation -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
@@ -127,6 +130,15 @@
                 android:resource="@xml/jarvis_accessibility_service" />
         </service>
 
+        <!-- Slice C, P2-4: floating mini orb over any app (overlay service). -->
+        <service
+            android:name=".voice.JarvisFloatingOrbService"
+            android:exported="false" />
+
+        <!-- NOTE (Slice C): the accessibility service is already declared
+             above as .control.JarvisAccessibilityService (P2-2/P2-3 live
+             there). No second declaration — see agent/JarvisAccessibilityService.kt. -->
+
         <service
             android:name=".security.JarvisShieldService"
             android:exported="false"
@@ -157,3 +169,4 @@
     </application>
 
 </manifest>
+

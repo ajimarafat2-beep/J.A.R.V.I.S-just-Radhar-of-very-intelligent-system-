@@ -18,7 +18,7 @@ enum class AppLanguage(val displayName: String, val bcp47Tag: String) {
 data class JarvisSettings(
     val language: AppLanguage = AppLanguage.AUTO,
     val wakeWord: String = "Jarvis",
-    val wakeWordEnabled: Boolean = false,
+    val wakeWordEnabled: Boolean = true,
     val addressName: String = "Sir",
     val liveVoiceChatEnabled: Boolean = true,
     val voiceReplyEnabled: Boolean = false,
@@ -66,7 +66,7 @@ class JarvisSettingsRepository(context: Context) {
             language = lang,
             wakeWord = prefs.getString(KEY_WAKE_WORD, "Jarvis")
                 ?.takeIf { it.isNotBlank() } ?: "Jarvis",
-            wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, false),
+            wakeWordEnabled = prefs.getBoolean(KEY_WAKE_ENABLED, true),
             addressName = prefs.getString(KEY_ADDRESS_NAME, "Sir")
                 ?.takeIf { it.isNotBlank() } ?: "Sir",
             liveVoiceChatEnabled = prefs.getBoolean(KEY_LIVE_VOICE, true),

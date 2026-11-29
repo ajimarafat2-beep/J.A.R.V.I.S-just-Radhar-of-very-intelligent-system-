@@ -116,7 +116,7 @@ object JarvisPhoneTools {
                 name = "toggle_torch",
                 description = "Turn the flashlight (torch) on or off.",
                 keywords = listOf("torch", "flashlight", "টর্চ", "turn on the light"),
-                run = { toggleTorch(appContext, args["text"] ?: "") }
+                run = { args -> toggleTorch(appContext, args["text"] ?: "") }
             ),
             ToolDefinition(
                 name = "set_volume",
@@ -128,7 +128,7 @@ object JarvisPhoneTools {
                 name = "do_not_disturb",
                 description = "Turn Do Not Disturb on or off.",
                 keywords = listOf("do not disturb", "dnd", "silent mode", "quiet mode"),
-                run = { toggleDnd(appContext, args["text"] ?: "") }
+                run = { args -> toggleDnd(appContext, args["text"] ?: "") }
             ),
             ToolDefinition(
                 name = "toggle_wifi",

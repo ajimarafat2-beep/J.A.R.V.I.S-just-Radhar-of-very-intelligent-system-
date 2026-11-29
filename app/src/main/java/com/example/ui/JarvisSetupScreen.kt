@@ -484,6 +484,28 @@ fun JarvisSetupScreen(
             }
 
             item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Text(
+                        text = "Wake word is on — just say \"Jarvis\" anytime.",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = JarvisTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Jarvis listens hands-free for \"Jarvis\" and answers \"Yes, Sir\" — even when the app is in the background. You can change the word or turn it off in Settings.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = JarvisTextMuted
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+            }
+
+            item {
                 Spacer(modifier = Modifier.height(6.dp))
                 Button(
                     onClick = onContinueToSignIn,

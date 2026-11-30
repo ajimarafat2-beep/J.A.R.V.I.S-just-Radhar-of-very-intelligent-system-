@@ -34,7 +34,21 @@ data class JarvisSettings(
     val characterStyle: String = "orb",
     val morningBriefingEnabled: Boolean = true,
     val appLockEnabled: Boolean = false,
-    val appLockPin: String = ""
+    val appLockPin: String = "",
+    // Complete release (2026-11-30): persona switcher (M72), orb
+    // customisation (M23), barge-in + clap-to-wake (M1/M57), owner voice
+    // check (M2), write-actions safety gate (M28), 6am briefing (M32),
+    // FreeLLMAPI fallback brain (M54).
+    val personaMode: String = "butler",
+    val orbAccent: String = "cyan",
+    val orbParticles: String = "medium",
+    val bargeInEnabled: Boolean = false,
+    val clapToWakeEnabled: Boolean = false,
+    val ownerVoiceCheckEnabled: Boolean = false,
+    val writeActionsEnabled: Boolean = false,
+    val sixAmBriefingEnabled: Boolean = false,
+    val freeLlmApiKey: String = "",
+    val freeLlmBaseUrl: String = "https://api.freellmapi.com"
 )
 
 class JarvisSettingsRepository(context: Context) {
@@ -85,7 +99,22 @@ class JarvisSettingsRepository(context: Context) {
                 .lowercase(Locale.US).takeIf { it in setOf("orb", "male", "female") } ?: "orb",
             morningBriefingEnabled = prefs.getBoolean(KEY_MORNING_BRIEFING, true),
             appLockEnabled = prefs.getBoolean(KEY_APP_LOCK_ENABLED, false),
-            appLockPin = prefs.getString(KEY_APP_LOCK_PIN, "") ?: ""
+            appLockPin = prefs.getString(KEY_APP_LOCK_PIN, "") ?: "",
+            personaMode = (prefs.getString(KEY_PERSONA_MODE, "butler") ?: "butler")
+                .takeIf { it in setOf("butler", "pro", "techpro") } ?: "butler",
+            orbAccent = (prefs.getString(KEY_ORB_ACCENT, "cyan") ?: "cyan")
+                .takeIf { it in setOf("cyan", "gold", "purple", "green") } ?: "cyan",
+            orbParticles = (prefs.getString(KEY_ORB_PARTICLES, "medium") ?: "medium")
+                .takeIf { it in setOf("low", "medium", "high") } ?: "medium",
+            bargeInEnabled = prefs.getBoolean(KEY_BARGE_IN, false),
+            clapToWakeEnabled = prefs.getBoolean(KEY_CLAP_TO_WAKE, false),
+            ownerVoiceCheckEnabled = prefs.getBoolean(KEY_OWNER_VOICE_CHECK, false),
+            writeActionsEnabled = prefs.getBoolean(KEY_WRITE_ACTIONS, false),
+            sixAmBriefingEnabled = prefs.getBoolean(KEY_SIX_AM_BRIEFING, false),
+            freeLlmApiKey = prefs.getString(KEY_FREE_LLM_API_KEY, "") ?: "",
+            freeLlmBaseUrl = (prefs.getString(KEY_FREE_LLM_BASE_URL, "https://api.freellmapi.com")
+                ?: "https://api.freellmapi.com").takeIf { it.isNotBlank() }
+                ?: "https://api.freellmapi.com"
         )
     }
 
@@ -199,6 +228,71 @@ class JarvisSettingsRepository(context: Context) {
         _settings.update { it.copy(appLockPin = clean) }
     }
 
+    /** Persona mode (M72): "butler" (Tony Stark's Jarvis) | "pro" | "techpro". */
+    fun setPersonaMode(mode: String) {
+        val clean = mode.lowercase(Locale.US).takeIf { it in setOf("butler", "pro", "techpro") } ?: "butler"
+        prefs.edit().putString(KEY_PERSONA_MODE, clean).apply()
+        _settings.update { it.copy(personaMode = clean) }
+    }
+
+    /** Orb accent colour (M23): "cyan" | "gold" | "purple" | "green". */
+    fun setOrbAccent(accent: String) {
+        val clean = accent.lowercase(Locale.US).takeIf { it in setOf("cyan", "gold", "purple", "green") } ?: "cyan"
+        prefs.edit().putString(KEY_ORB_ACCENT, clean).apply()
+        _settings.update { it.copy(orbAccent = clean) }
+    }
+
+    /** Orb particle density (M23): "low" | "medium" | "high". */
+    fun setOrbParticles(level: String) {
+        val clean = level.lowercase(Locale.US).takeIf { it in setOf("low", "medium", "high") } ?: "medium"
+        prefs.edit().putString(KEY_ORB_PARTICLES, clean).apply()
+        _settings.update { it.copy(orbParticles = clean) }
+    }
+
+    /** Barge-in (M1): Jarvis stops speaking the moment the user starts talking. */
+    fun setBargeInEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BARGE_IN, enabled).apply()
+        _settings.update { it.copy(bargeInEnabled = enabled) }
+    }
+
+    /** Clap-to-wake (M57): two sharp claps wake Jarvis. */
+    fun setClapToWakeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CLAP_TO_WAKE, enabled).apply()
+        _settings.update { it.copy(clapToWakeEnabled = enabled) }
+    }
+
+    /** Owner-voice check (M2): only the owner's voice may wake Jarvis. */
+    fun setOwnerVoiceCheckEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_OWNER_VOICE_CHECK, enabled).apply()
+        _settings.update { it.copy(ownerVoiceCheckEnabled = enabled) }
+    }
+
+    /** Write-actions safety gate (M28): off by default — Jarvis never sends,
+     *  deletes, pays or uninstalls anything until the user turns this on. */
+    fun setWriteActionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WRITE_ACTIONS, enabled).apply()
+        _settings.update { it.copy(writeActionsEnabled = enabled) }
+    }
+
+    /** 6am voice-call briefing (M32, in-app voice briefing). */
+    fun setSixAmBriefingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SIX_AM_BRIEFING, enabled).apply()
+        _settings.update { it.copy(sixAmBriefingEnabled = enabled) }
+    }
+
+    /** FreeLLMAPI key (M54) — one key, 87 free providers, auto-failover. */
+    fun setFreeLlmApiKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().putString(KEY_FREE_LLM_API_KEY, clean).apply()
+        _settings.update { it.copy(freeLlmApiKey = clean) }
+    }
+
+    fun setFreeLlmBaseUrl(url: String) {
+        val clean = url.trim().trimEnd('/').takeIf { it.isNotBlank() } ?: "https://api.freellmapi.com"
+        prefs.edit().putString(KEY_FREE_LLM_BASE_URL, clean).apply()
+        _settings.update { it.copy(freeLlmBaseUrl = clean) }
+    }
+
     fun resetToDefaults() {
         prefs.edit().clear().apply()
         _settings.value = JarvisSettings()
@@ -225,6 +319,16 @@ class JarvisSettingsRepository(context: Context) {
         private const val KEY_MORNING_BRIEFING = "morning_briefing_enabled"
         private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
         private const val KEY_APP_LOCK_PIN = "app_lock_pin"
+        private const val KEY_PERSONA_MODE = "persona_mode"
+        private const val KEY_ORB_ACCENT = "orb_accent"
+        private const val KEY_ORB_PARTICLES = "orb_particles"
+        private const val KEY_BARGE_IN = "barge_in_enabled"
+        private const val KEY_CLAP_TO_WAKE = "clap_to_wake_enabled"
+        private const val KEY_OWNER_VOICE_CHECK = "owner_voice_check_enabled"
+        private const val KEY_WRITE_ACTIONS = "write_actions_enabled"
+        private const val KEY_SIX_AM_BRIEFING = "six_am_briefing_enabled"
+        private const val KEY_FREE_LLM_API_KEY = "free_llm_api_key"
+        private const val KEY_FREE_LLM_BASE_URL = "free_llm_base_url"
 
         private val jarvisPhoneticVariants = listOf(
             "jarvis", "jarves", "jarvish", "jervis", "charvis", "charves",

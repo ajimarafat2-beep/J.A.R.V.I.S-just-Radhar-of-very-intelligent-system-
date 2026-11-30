@@ -17,6 +17,11 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
+    <!-- Call management (M41): voice dial, call log, call screening -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
     <!-- Overlay permission for the floating mini orb (Slice C, P2-4) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -148,6 +153,16 @@
             android:name=".voice.JarvisVoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- M41: call screening — blocklist + unknown-caller screening. -->
+        <service
+            android:name=".calls.JarvisCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".security.BootSecurityReceiver"

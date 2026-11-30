@@ -16,6 +16,7 @@ val JarvisGoldDim = Color(0xFFFFA000)       // Deep molten gold amber
 
 val JarvisEmerald = Color(0xFF81C995)       // Success
 val JarvisAlertRed = Color(0xFFF28B82)      // Soft alert red
+val JarvisPurple = Color(0xFFB388FF)        // Orb accent option (M23)
 
 val JarvisTextPrimary = Color(0xFFE3E3E3)
 val JarvisTextMuted = Color(0xFF9AA0A6)

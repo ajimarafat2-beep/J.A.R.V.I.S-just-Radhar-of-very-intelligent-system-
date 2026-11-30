@@ -36,7 +36,10 @@ enum class AgentRoute {
     BLUETOOTH,
     WIFI,
     SECURITY,
-    SETTINGS
+    SETTINGS,
+    ADMIN_DASHBOARD,
+    LAB,
+    DESKTOP_PLUS
 }
 
 enum class MessageSender {
@@ -182,6 +185,8 @@ data class JarvisAgentUiState(
     // P2-13 — morning briefing hook (Slice C Settings toggle wires here).
     val morningBriefingEnabled: Boolean = false,
     val morningBriefingText: String? = null,
+    // M37 — voice timer: epoch millis the current quick timer ends (0 = none).
+    val quickTimerEndsAtMillis: Long = 0L,
     // Connected Accounts Vault (Airbnb & Banking)
     val vaultUnlocked: Boolean = true,
     val vaultDeviceSecured: Boolean = false,
@@ -199,4 +204,25 @@ data class JarvisAgentUiState(
 
     val edgeBorderActive: Boolean
         get() = edgeBorderMode || voicePhase != VoicePhase.IDLE || isProcessing
+}
+
+/**
+ * Task time estimate (M38): "Expected to complete it in about 4 hours
+ * 20 minutes", Sir. Rough by design — based on the steps still to do,
+ * roughly 2 minutes a step for web work, 1 minute otherwise. Never exact.
+ */
+fun estimateTaskTime(task: OfflineTaskEntity): String {
+    val remaining = (task.totalSteps - task.completedSteps).coerceAtLeast(1)
+    val perStepMinutes = if (task.prompt.contains("search", ignoreCase = true) ||
+        task.prompt.contains("web", ignoreCase = true) ||
+        task.prompt.contains("download", ignoreCase = true)
+    ) 2 else 1
+    val totalMinutes = remaining * perStepMinutes
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return when {
+        hours > 0 && minutes > 0 -> "about $hours hour${if (hours > 1) "s" else ""} $minutes minutes"
+        hours > 0 -> "about $hours hour${if (hours > 1) "s" else ""}"
+        else -> "about $minutes minute${if (minutes > 1) "s" else ""}"
+    }
 }

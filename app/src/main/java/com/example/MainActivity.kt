@@ -11,6 +11,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,6 +42,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Chat
@@ -100,7 +109,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.agent.AgentRoute
 import com.example.agent.JarvisAgentViewModel
 import com.example.agent.JarvisBackgroundWork
+import com.example.agent.JarvisPluginManager
 import com.example.agent.JarvisToolRegistry
+import com.example.license.LicenseManager
+import com.example.license.LicenseTier
 import com.example.ai.configureAppCheck
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
@@ -108,23 +120,32 @@ import com.example.auth.signOut
 import com.example.data.JarvisCreationsRepository
 import com.example.permissions.PermissionHelper
 import com.example.settings.JarvisSettingsRepository
-import com.example.ui.JarvisAgentBoardScreen
+import com.example.ui.JarvisAdminDashboardScreen
+import com.example.ui.JarvisAgentModeScreen
 import com.example.ui.JarvisAppLockScreen
+import com.example.ui.JarvisBootSequenceOverlay
 import com.example.ui.JarvisChatListScreen
 import com.example.ui.JarvisAuthScreen
 import com.example.ui.JarvisBluetoothScreen
 import com.example.ui.JarvisChatScreen
 import com.example.ui.JarvisConnectorScreen
+import com.example.ui.JarvisCriticalAlertOverlay
 import com.example.ui.JarvisDesktopModeScreen
+import com.example.ui.JarvisDesktopPlusScreen
 import com.example.ui.JarvisEdgeBorderOverlay
 import com.example.ui.JarvisHologramOrb
+import com.example.ui.JarvisLabScreen
+import com.example.ui.JarvisLicenseEntryScreen
+import com.example.ui.JarvisNewSetupScreen
 import com.example.ui.JarvisPhoneControlScreen
+import com.example.ui.JarvisPrivacyBar
 import com.example.ui.JarvisSecurityScreen
 import com.example.ui.JarvisSettingsScreen
-import com.example.ui.JarvisSetupScreen
 import com.example.ui.JarvisSmartHomeScreen
+import com.example.ui.JarvisStatusStrip
 import com.example.ui.JarvisStudioScreen
 import com.example.ui.JarvisTaskQueueScreen
+import com.example.ui.JarvisVoiceTimerOverlay
 import com.example.ui.JarvisWifiScreen
 import com.example.ui.theme.JarvisAlertRed
 import com.example.ui.theme.JarvisBorder
@@ -165,6 +186,13 @@ class MainActivity : ComponentActivity() {
         // Slice C: the phone-tool registry is ready before any chat happens,
         // so Slice A's brain can call JarvisToolRegistry.tryHandle(text).
         JarvisToolRegistry.init(applicationContext)
+        // Complete release (M52): declarative JSON plugin skills join the
+        // registry, so "plugin_<id>" tools answer like built-in tools.
+        runCatching {
+            val pluginManager = JarvisPluginManager(applicationContext)
+            pluginManager.toToolDefinitions(pluginManager.loadPlugins())
+                .forEach { JarvisToolRegistry.register(it) }
+        }
         enableEdgeToEdge()
         if (intent?.action == Intent.ACTION_ASSIST) {
             assistTriggerToken++
@@ -200,6 +228,11 @@ private fun JarvisAppRoot(assistTriggerToken: Int, wakeTriggerToken: Int = 0) {
     val onboardingPrefs = remember(context) {
         context.getSharedPreferences("jarvis_onboarding", Context.MODE_PRIVATE)
     }
+    // License gate (2026-11-30 spec): without a license key the app does
+    // nothing. The gate is the very first branch below. The tier is kept
+    // as its name string so rememberSaveable can hold it.
+    val licenseManager = remember(context) { LicenseManager(context.applicationContext) }
+    var licenseTierName by rememberSaveable { mutableStateOf(licenseManager.currentTier()?.name) }
     var setupCompleted by rememberSaveable {
         mutableStateOf(onboardingPrefs.getBoolean("setup_done", false))
     }
@@ -254,9 +287,14 @@ private fun JarvisAppRoot(assistTriggerToken: Int, wakeTriggerToken: Int = 0) {
 
     JarvisTheme(darkTheme = isDarkTheme) {
         when {
+            licenseTierName == null -> {
+                JarvisLicenseEntryScreen(
+                    licenseManager = licenseManager,
+                    onLicenseActivated = { tier -> licenseTierName = tier.name }
+                )
+            }
             !setupCompleted -> {
-                JarvisSetupScreen(
-                    initialAgreementAccepted = onboardingPrefs.getBoolean("privacy_accepted", false),
+                JarvisNewSetupScreen(
                     onContinueToSignIn = {
                         onboardingPrefs.edit()
                             .putBoolean("privacy_accepted", true)
@@ -406,6 +444,17 @@ private fun JarvisWorkspaceApp(
     var floatingOrbEnabled by rememberSaveable { mutableStateOf(false) }
     var pendingFloatingOrbEnable by rememberSaveable { mutableStateOf(false) }
 
+    // Complete release: license tier (drawer + admin nav), sleep mode (M22),
+    // boot sequence (M21), Critical Alert (M24), voice timer (M37).
+    val licenseManager = remember(context) { LicenseManager(context.applicationContext) }
+    val sleepPrefs = remember(context) {
+        context.getSharedPreferences("jarvis_sleep_mode", Context.MODE_PRIVATE)
+    }
+    var sleepMode by remember { mutableStateOf(sleepPrefs.getBoolean("enabled", false)) }
+    var bootDone by rememberSaveable { mutableStateOf(false) }
+    var criticalAlertDismissed by rememberSaveable { mutableStateOf(false) }
+    var timerDismissedAtMillis by rememberSaveable { mutableStateOf(0L) }
+
     // Light shell (B29, best effort): the shell surfaces follow themeMode;
     // screens that read the hardcoded dark vals directly stay dark.
     val systemDark = isSystemInDarkTheme()
@@ -488,6 +537,8 @@ private fun JarvisWorkspaceApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 agentViewModel.refreshPermissions()
+                agentViewModel.refreshClapListening()
+                sleepMode = sleepPrefs.getBoolean("enabled", false)
                 JarvisBackgroundWork.enqueuePendingTasks(context)
                 if (pendingFloatingOrbEnable && JarvisFloatingOrbService.canDrawOverlays(context)) {
                     if (JarvisFloatingOrbService.start(context)) {
@@ -548,6 +599,13 @@ private fun JarvisWorkspaceApp(
         BackHandler { showDesktopMode = false }
     } else if (currentRoute != AgentRoute.CHAT) {
         BackHandler { currentRoute = AgentRoute.CHAT }
+    }
+
+    // M21 — boot sequence: "INITIATING SYSTEM" → arc reactor → online,
+    // once per cold start.
+    if (!bootDone) {
+        JarvisBootSequenceOverlay(onDone = { bootDone = true })
+        return
     }
 
     ModalNavigationDrawer(
@@ -782,6 +840,41 @@ private fun JarvisWorkspaceApp(
                                     showDesktopMode = true
                                     scope.launch { drawerState.close() }
                                 }
+                                // Complete release: Jarvis Lab (all new hubs)
+                                // and Desktop+ (full desktop mode, M59).
+                                DrawerNavItem(
+                                    label = "Jarvis Lab",
+                                    icon = Icons.Filled.Science,
+                                    selected = currentRoute == AgentRoute.LAB,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_lab"
+                                ) {
+                                    currentRoute = AgentRoute.LAB
+                                    scope.launch { drawerState.close() }
+                                }
+                                DrawerNavItem(
+                                    label = "Desktop+",
+                                    icon = Icons.Filled.DesktopWindows,
+                                    selected = currentRoute == AgentRoute.DESKTOP_PLUS,
+                                    isDark = isDark,
+                                    testTag = "drawer_nav_desktop_plus"
+                                ) {
+                                    currentRoute = AgentRoute.DESKTOP_PLUS
+                                    scope.launch { drawerState.close() }
+                                }
+                                // Admin Dashboard: only the admin key unlocks it.
+                                if (licenseManager.isAdmin()) {
+                                    DrawerNavItem(
+                                        label = "Admin Dashboard",
+                                        icon = Icons.Filled.AdminPanelSettings,
+                                        selected = currentRoute == AgentRoute.ADMIN_DASHBOARD,
+                                        isDark = isDark,
+                                        testTag = "drawer_nav_admin"
+                                    ) {
+                                        currentRoute = AgentRoute.ADMIN_DASHBOARD
+                                        scope.launch { drawerState.close() }
+                                    }
+                                }
                                 DrawerNavItem(
                                     label = if (floatingOrbEnabled) "Floating Orb • On" else "Floating Orb",
                                     icon = Icons.Filled.Circle,
@@ -829,7 +922,12 @@ private fun JarvisWorkspaceApp(
                                         )
                                     }
                                     Text(
-                                        text = "Free Full Access • No Subscription",
+                                        text = when (licenseManager.currentTier()) {
+                                            LicenseTier.ADMIN -> "Admin • All features unlocked"
+                                            LicenseTier.PREMIUM -> "Premium • License active"
+                                            LicenseTier.NORMAL -> "Normal (Free) • License active"
+                                            null -> "Free Full Access • No Subscription"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = JarvisEmerald
                                     )
@@ -890,15 +988,41 @@ private fun JarvisWorkspaceApp(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
                     if (!showDesktopMode) {
-                        JarvisBottomNavPill(
-                            currentRoute = currentRoute,
-                            isDark = isDark,
-                            onNavigate = { currentRoute = it },
-                            onNewChat = {
-                                agentViewModel.startNewChat()
-                                currentRoute = AgentRoute.CHAT
+                        Column(modifier = Modifier.padding(horizontal = 8.dp)) {
+                            // M25 Privacy Bar + M17 status strip, on the
+                            // Agent and Chat screens.
+                            if (currentRoute == AgentRoute.AGENT_BOARD || currentRoute == AgentRoute.CHAT) {
+                                JarvisPrivacyBar(
+                                    offlineIsolationMode = agentState.settings.offlineIsolationMode
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                JarvisStatusStrip(
+                                    voicePhase = agentState.voicePhase,
+                                    micGranted = agentState.micPermissionGranted,
+                                    cameraGranted = agentState.cameraPermissionGranted,
+                                    sleepMode = sleepMode,
+                                    onNewChat = {
+                                        agentViewModel.startNewChat()
+                                        currentRoute = AgentRoute.CHAT
+                                    },
+                                    onToggleSleep = {
+                                        val next = !sleepMode
+                                        sleepMode = next
+                                        sleepPrefs.edit().putBoolean("enabled", next).apply()
+                                    }
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
                             }
-                        )
+                            JarvisBottomNavPill(
+                                currentRoute = currentRoute,
+                                isDark = isDark,
+                                onNavigate = { currentRoute = it },
+                                onNewChat = {
+                                    agentViewModel.startNewChat()
+                                    currentRoute = AgentRoute.CHAT
+                                }
+                            )
+                        }
                     }
                 },
                 topBar = {
@@ -1014,7 +1138,20 @@ private fun JarvisWorkspaceApp(
                         modifier = screenModifier
                     )
                 } else {
-                    when (currentRoute) {
+                    // Agent → Chat switch animation (2026-11-30 spec): the
+                    // task box fades away, the orb shrinks and moves up to
+                    // the Muse-style top bar.
+                    AnimatedContent(
+                        targetState = currentRoute,
+                        transitionSpec = {
+                            (fadeIn(animationSpec = tween(350)) +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(350))) togetherWith
+                                (fadeOut(animationSpec = tween(250)) +
+                                    scaleOut(targetScale = 0.97f, animationSpec = tween(250)))
+                        },
+                        label = "route-switch"
+                    ) { route ->
+                        when (route) {
                 AgentRoute.CHAT -> JarvisChatScreen(
                     uiState = agentState,
                     onSendMessage = agentViewModel::sendMessage,
@@ -1045,16 +1182,13 @@ private fun JarvisWorkspaceApp(
                     voiceRmsProvider = { liveVoiceRmsState.value }
                 )
 
-                AgentRoute.AGENT_BOARD -> JarvisAgentBoardScreen(
+                AgentRoute.AGENT_BOARD -> JarvisAgentModeScreen(
                     uiState = agentState,
                     onToggleLiveVoice = agentViewModel::startOrInterruptLiveVoice,
                     onSendCommand = { text -> agentViewModel.sendMessage(text) },
-                    onRetryTask = agentViewModel::retryQueueTask,
-                    onDeleteTask = agentViewModel::deleteQueueTask,
-                    onCancelTask = agentViewModel::cancelQueueTask,
-                    onRefreshNews = agentViewModel::refreshTodayNews,
-                    modifier = screenModifier,
-                    voiceRmsProvider = { liveVoiceRmsState.value }
+                    onNavigateToChat = { currentRoute = AgentRoute.CHAT },
+                    voiceRmsProvider = { liveVoiceRmsState.value },
+                    modifier = screenModifier
                 )
 
                 AgentRoute.CHAT_LIST -> JarvisChatListScreen(
@@ -1271,8 +1405,60 @@ private fun JarvisWorkspaceApp(
                     isOnline = agentState.isOnline,
                     modifier = screenModifier
                 )
+
+                AgentRoute.ADMIN_DASHBOARD -> JarvisAdminDashboardScreen(
+                    licenseManager = licenseManager,
+                    settings = agentState.settings,
+                    tasks = agentState.tasks,
+                    onClose = { currentRoute = AgentRoute.CHAT },
+                    modifier = screenModifier
+                )
+
+                AgentRoute.LAB -> JarvisLabScreen(
+                    uiState = agentState,
+                    settingsRepo = settingsRepo,
+                    onSendMessage = agentViewModel::sendMessage,
+                    onSendMessageWithImage = { text, bmp ->
+                        agentViewModel.sendMessage(text, bmp)
+                    },
+                    onGenerateImage = agentViewModel::generateStudioImage,
+                    onRunVoiceCheck = { agentViewModel.runAgentAndVoiceCheck(speakResult = true) },
+                    onNavigateRoute = { currentRoute = it },
+                    modifier = screenModifier
+                )
+
+                AgentRoute.DESKTOP_PLUS -> JarvisDesktopPlusScreen(
+                    uiState = agentState,
+                    settingsRepo = settingsRepo,
+                    onNavigateRoute = { currentRoute = it },
+                    onSendMessage = agentViewModel::sendMessage,
+                    modifier = screenModifier
+                )
                     }
+                        }
                 }
+            }
+            // M24 — Critical Alert: Threat Shield found a high-risk app.
+            // Shown once per session until dismissed.
+            val highRiskApps = agentState.shieldState.report.highRiskApps
+            if (!criticalAlertDismissed && highRiskApps.isNotEmpty()) {
+                JarvisCriticalAlertOverlay(
+                    title = "Threat found, Sir.",
+                    body = "Threat Shield flagged ${highRiskApps.size} high-risk app${if (highRiskApps.size > 1) "s" else ""} on this phone. Review it in Security.",
+                    onDismiss = { criticalAlertDismissed = true },
+                    onOpenSecurity = {
+                        criticalAlertDismissed = true
+                        currentRoute = AgentRoute.SECURITY
+                    }
+                )
+            }
+            // M37 — voice timer big countdown.
+            val timerEndsAt = agentState.quickTimerEndsAtMillis
+            if (timerEndsAt > System.currentTimeMillis() && timerEndsAt != timerDismissedAtMillis) {
+                JarvisVoiceTimerOverlay(
+                    endsAtMillis = timerEndsAt,
+                    onDismiss = { timerDismissedAtMillis = timerEndsAt }
+                )
             }
         }
         }

@@ -450,7 +450,30 @@ class JarvisAgentViewModel(
     fun openPhoneSystemPanel(panel: String) { phoneControlManager.openSystemControlPanel(panel) }
     fun openPhoneDialer(number: String) { phoneControlManager.openDialer(number) }
     fun openPhoneCameraApp(videoMode: Boolean) { phoneControlManager.openCameraApp(videoMode) }
-    fun setPhoneQuickTimer(minutes: Int) { phoneControlManager.setQuickTimer(minutes) }
+    fun setPhoneQuickTimer(minutes: Int) {
+        phoneControlManager.setQuickTimer(minutes)
+        // M37 — the big visual countdown reads this from the UI state.
+        _uiState.update {
+            it.copy(
+                quickTimerEndsAtMillis = if (minutes > 0) {
+                    System.currentTimeMillis() + minutes * 60_000L
+                } else 0L
+            )
+        }
+    }
+
+    /**
+     * M57 — clap-to-wake: when enabled, two sharp claps start live voice.
+     * Called on resume (and whenever the toggle changes) from MainActivity.
+     */
+    fun refreshClapListening() {
+        val engine = voiceEngine ?: return
+        if (_uiState.value.settings.clapToWakeEnabled) {
+            engine.startClapListening { startOrInterruptLiveVoice() }
+        } else {
+            engine.stopBargeInMonitoring()
+        }
+    }
 
     fun runAgentAndVoiceCheck(speakResult: Boolean = true) {
         refreshPermissions()
@@ -1062,6 +1085,44 @@ class JarvisAgentViewModel(
             lower.contains("remember that") || lower.startsWith("remember ")
     }
 
+    /**
+     * M31 — spoken rules. "When I say X, do Y" / "every time I say X, do Y"
+     * becomes a standing rule (fed to the brain on every prompt).
+     * "Every day at HH:mm, do Y" becomes a time routine.
+     */
+    private sealed class SpokenRule {
+        data class Standing(val text: String) : SpokenRule()
+        data class Daily(val trigger: String, val action: String, val hour: Int, val minute: Int) : SpokenRule()
+    }
+
+    private fun parseSpokenRule(prompt: String): SpokenRule? {
+        val lower = prompt.lowercase(Locale.getDefault())
+        val dailyMatch = Regex(
+            """every day at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*,?\s*(?:do|then|give|tell|send|open|play|remind)?\s*(.+)"""
+        ).find(lower)
+        if (dailyMatch != null) {
+            var hour = dailyMatch.groupValues[1].toIntOrNull() ?: return null
+            val minute = dailyMatch.groupValues[2].toIntOrNull() ?: 0
+            val amPm = dailyMatch.groupValues[3]
+            if (amPm == "pm" && hour < 12) hour += 12
+            if (amPm == "am" && hour == 12) hour = 0
+            if (hour !in 0..23 || minute !in 0..59) return null
+            val action = dailyMatch.groupValues[4].trim()
+            if (action.isBlank()) return null
+            return SpokenRule.Daily("every day at $hour:${"%02d".format(minute)}", action, hour, minute)
+        }
+        val whenMatch = Regex(
+            """(?:when i say|every time i say|whenever i say)\s+["']?(.+?)["']?\s*,?\s*(?:do|then|give|tell|send|open|play|remind)\s+(.+)"""
+        ).find(lower)
+        if (whenMatch != null) {
+            val trigger = whenMatch.groupValues[1].trim()
+            val action = whenMatch.groupValues[2].trim()
+            if (trigger.isBlank() || action.isBlank()) return null
+            return SpokenRule.Standing("When I say \"$trigger\", $action.")
+        }
+        return null
+    }
+
     private fun extractMemoryFact(prompt: String): String {
         var fact = prompt.trim()
         listOf("মনে রেখো", "মনে রাখো", "remember that", "remember").forEach { phrase ->
@@ -1174,6 +1235,65 @@ class JarvisAgentViewModel(
                     handleCalendarRequest(appContext, prompt),
                     AiEngineRoute.LOCAL_OFFLINE_NLP
                 )
+                return@launch
+            }
+
+            // 0f-a. M22 — "go to sleep" / "wake up" sleep mode.
+            val lowerPrompt = prompt.lowercase(Locale.getDefault())
+            if (lowerPrompt.contains("go to sleep")) {
+                appContext.getSharedPreferences("jarvis_sleep_mode", Context.MODE_PRIVATE)
+                    .edit().putBoolean("enabled", true).apply()
+                appendAssistantMessage(
+                    text = "Sleeping, Sir — say the wake word when you need me.",
+                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                )
+                return@launch
+            }
+            if (lowerPrompt == "wake up" || lowerPrompt.startsWith("wake up ")) {
+                appContext.getSharedPreferences("jarvis_sleep_mode", Context.MODE_PRIVATE)
+                    .edit().putBoolean("enabled", false).apply()
+                appendAssistantMessage(
+                    text = "Awake, Sir. How can I help?",
+                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                )
+                return@launch
+            }
+
+            // 0f-b. M28 — write-actions safety gate: destructive device
+            // actions are refused while write actions are off.
+            val destructiveVerbs = listOf("delete", "uninstall", "wipe", "transfer money", "send money", "pay ")
+            if (!JarvisSafetyGate.isWriteAllowed(appContext) &&
+                destructiveVerbs.any { lowerPrompt.contains(it) }
+            ) {
+                appendAssistantMessage(
+                    text = "Write actions are off, Sir — enable them in Jarvis Lab → System → Safety → Allow write actions, and I will do it.",
+                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                )
+                return@launch
+            }
+
+            // 0f-c. M31 — spoken rules: "when I say X, do Y" becomes a
+            // standing rule; "every day at HH:mm, do Y" becomes a routine.
+            parseSpokenRule(prompt)?.let { rule ->
+                when (rule) {
+                    is SpokenRule.Standing -> {
+                        val existing = _uiState.value.settings.standingRules
+                        val combined = if (existing.isBlank()) rule.text else "$existing\n${rule.text}"
+                        settingsRepo.setStandingRules(combined)
+                        appendAssistantMessage(
+                            text = "Understood, Sir — from now on: ${rule.text}",
+                            route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                        )
+                    }
+                    is SpokenRule.Daily -> {
+                        routineEngine.saveRoutine(rule.trigger, rule.action, rule.hour, rule.minute)
+                        _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
+                        appendAssistantMessage(
+                            text = "Done, Sir — every day at ${rule.hour}:${"%02d".format(rule.minute)} I will: ${rule.action}",
+                            route = AiEngineRoute.LOCAL_OFFLINE_NLP
+                        )
+                    }
+                }
                 return@launch
             }
 

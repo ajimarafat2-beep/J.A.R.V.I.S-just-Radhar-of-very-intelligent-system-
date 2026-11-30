@@ -42,6 +42,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -1192,9 +1193,53 @@ class JarvisAiOrchestrator {
             val geminiText = runCatching { GeminiApiClient().chat(prompt, settings.geminiApiKey) }.getOrNull()
             if (!geminiText.isNullOrBlank()) return geminiText.trim()
         }
-        return runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
+        val multiText = runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
             ?.trim()?.takeIf { it.isNotBlank() }
+        if (!multiText.isNullOrBlank()) return multiText
+        // M54 — FreeLLMAPI: one key, 87 free providers, auto-failover.
+        // Last resort, only when a FreeLLM key is saved in Jarvis Lab → Brain.
+        if (!settings.freeLlmApiKey.isNullOrBlank()) {
+            val freeText = runCatching { tryFreeLlmBrain(prompt, settings) }.getOrNull()
+            if (!freeText.isNullOrBlank()) return freeText.trim()
+        }
+        return null
     }
+
+    /**
+     * FreeLLMAPI (M54) — OpenAI-compatible chat completions endpoint.
+     * Returns null on any failure (wrong URL, bad key, no network) so the
+     * caller falls through to the friendly "add a key" message.
+     */
+    private suspend fun tryFreeLlmBrain(prompt: String, settings: JarvisSettings): String? =
+        withContext(Dispatchers.IO) {
+            val baseUrl = settings.freeLlmBaseUrl.trim().trimEnd('/')
+            val key = settings.freeLlmApiKey.trim()
+            if (key.isEmpty() || baseUrl.isEmpty()) return@withContext null
+            val body = JSONObject().apply {
+                put("model", "auto")
+                put("messages", JSONArray().apply {
+                    put(JSONObject().apply { put("role", "user"); put("content", prompt) })
+                })
+            }.toString()
+            val request = Request.Builder()
+                .url("$baseUrl/chat/completions")
+                .header("Authorization", "Bearer $key")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            val client = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+            runCatching {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@runCatching null
+                    val text = response.body?.string() ?: return@runCatching null
+                    val choices = JSONObject(text).optJSONArray("choices") ?: return@runCatching null
+                    if (choices.length() == 0) return@runCatching null
+                    choices.getJSONObject(0).optJSONObject("message")?.optString("content")
+                }
+            }.getOrNull()
+        }
 
     fun streamConversation(
         prompt: String,
@@ -1851,10 +1896,17 @@ class JarvisAiOrchestrator {
     private fun languageHint(settings: JarvisSettings): String {
         val base = languageHint(settings.language)
         val rules = settings.standingRules.trim()
+        // M72 — persona mode: "butler" is the default Tony Stark Jarvis;
+        // "pro" is short and business-like; "techpro" is detailed technical.
+        val persona = when (settings.personaMode) {
+            "pro" -> "\nPersona mode: Pro — short, direct, business-like answers. No jokes, no extra words."
+            "techpro" -> "\nPersona mode: Tech Pro — detailed technical answers with specifics, commands and numbers where they help."
+            else -> ""
+        }
         return if (rules.isBlank()) {
-            base
+            base + persona
         } else {
-            "$base\nStanding rules from Sir — always follow these: $rules"
+            "$base\nStanding rules from Sir — always follow these: $rules$persona"
         }
     }
 

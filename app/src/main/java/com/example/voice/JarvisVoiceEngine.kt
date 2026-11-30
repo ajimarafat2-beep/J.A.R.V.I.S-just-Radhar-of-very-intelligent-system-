@@ -190,6 +190,58 @@ class JarvisVoiceEngine(
         startLiveVoiceChat()
     }
 
+    // ---- Barge-in + clap-to-wake (M1, M57) ----
+    private var bargeInMonitor: JarvisBargeInMonitor? = null
+    private var bargeInFired = false
+    private var bargeInLoudWindows = 0
+
+    /** Listen for the user talking over Jarvis (barge-in). Fires once, then stops. */
+    fun startBargeInMonitoring() {
+        if (bargeInMonitor?.isRunning() == true) return
+        bargeInFired = false
+        bargeInLoudWindows = 0
+        val monitor = JarvisBargeInMonitor(appContext)
+        bargeInMonitor = monitor
+        runCatching {
+            monitor.start(
+                onVoiceEnergy = { energy ->
+                    if (bargeInFired) return@start
+                    // TTS itself leaks a little energy; require 3 loud
+                    // windows in a row before treating it as the user.
+                    if (energy > 0.25f) {
+                        bargeInLoudWindows += 1
+                        if (bargeInLoudWindows >= 3) {
+                            bargeInFired = true
+                            mainHandler.post { interruptAndListen() }
+                        }
+                    } else {
+                        bargeInLoudWindows = 0
+                    }
+                },
+                onClap = {}
+            )
+        }
+    }
+
+    /** Listen for two sharp claps (clap-to-wake). */
+    fun startClapListening(onClap: () -> Unit) {
+        if (bargeInMonitor?.isRunning() == true) return
+        val monitor = JarvisBargeInMonitor(appContext)
+        bargeInMonitor = monitor
+        runCatching {
+            monitor.start(
+                onVoiceEnergy = {},
+                onClap = { mainHandler.post { onClap() } }
+            )
+        }
+    }
+
+    fun stopBargeInMonitoring() {
+        runCatching { bargeInMonitor?.stop() }
+        bargeInMonitor = null
+        bargeInLoudWindows = 0
+    }
+
     /**
      * Runs a live self-check of the Agent's voice pipeline, microphone, SpeechRecognizer,
      * TTS voices, audio volume, and speaks a crystal-clear verification phrase.
@@ -273,9 +325,13 @@ class JarvisVoiceEngine(
         textToSpeech?.setPitch(settings.speechPitch.coerceIn(0.75f, 1.35f))
         _phase.value = VoicePhase.SPEAKING
         textToSpeech?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
+        // M1 — barge-in: while Jarvis speaks, listen for the user talking
+        // over it. Off by default; the toggle lives in Jarvis Lab → Voice.
+        if (settings.bargeInEnabled) startBargeInMonitoring()
     }
 
     fun stopSpeakingOnly() {
+        stopBargeInMonitoring()
         runCatching { textToSpeech?.stop() }
         if (_phase.value == VoicePhase.SPEAKING) {
             _phase.value = VoicePhase.IDLE
@@ -311,6 +367,7 @@ class JarvisVoiceEngine(
     }
 
     private fun handleSpeechCompleted() {
+        stopBargeInMonitoring()
         _phase.value = VoicePhase.IDLE
         if (liveSessionActive && currentSettings.liveVoiceChatEnabled) {
             mainHandler.postDelayed({

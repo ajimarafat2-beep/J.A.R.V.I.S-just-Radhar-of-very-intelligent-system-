@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.settings.AppLanguage
 import com.example.settings.JarvisSettings
@@ -99,6 +100,11 @@ fun JarvisSettingsScreen(
     onSaveOpenAiApiKey: (String) -> Unit,
     onSaveAnthropicApiKey: (String) -> Unit,
     onSaveElevenLabsApiKey: (String) -> Unit = {},
+    onSaveGroqApiKey: (String) -> Unit = {},
+    onSaveGroqModel: (String) -> Unit = {},
+    onSaveFishAudioApiKey: (String) -> Unit = {},
+    onSaveFishAudioVoiceId: (String) -> Unit = {},
+    onSaveFishAudioModel: (String) -> Unit = {},
     onSaveStandingRules: (String) -> Unit = {},
     onSetThemeMode: (String) -> Unit = {},
     onSetCharacterStyle: (String) -> Unit = {},
@@ -149,6 +155,16 @@ fun JarvisSettingsScreen(
     LaunchedEffect(settings.elevenLabsApiKey) {
         elevenLabsApiKeyDraft = settings.elevenLabsApiKey
     }
+    var groqApiKeyDraft by remember { mutableStateOf(settings.groqApiKey) }
+    LaunchedEffect(settings.groqApiKey) { groqApiKeyDraft = settings.groqApiKey }
+    var groqModelDraft by remember { mutableStateOf(settings.groqModel) }
+    LaunchedEffect(settings.groqModel) { groqModelDraft = settings.groqModel }
+    var fishAudioApiKeyDraft by remember { mutableStateOf(settings.fishAudioApiKey) }
+    LaunchedEffect(settings.fishAudioApiKey) { fishAudioApiKeyDraft = settings.fishAudioApiKey }
+    var fishAudioVoiceIdDraft by remember { mutableStateOf(settings.fishAudioVoiceId) }
+    LaunchedEffect(settings.fishAudioVoiceId) { fishAudioVoiceIdDraft = settings.fishAudioVoiceId }
+    var fishAudioModelDraft by remember { mutableStateOf(settings.fishAudioModel) }
+    LaunchedEffect(settings.fishAudioModel) { fishAudioModelDraft = settings.fishAudioModel }
     var standingRulesDraft by remember { mutableStateOf(settings.standingRules) }
     LaunchedEffect(settings.standingRules) {
         standingRulesDraft = settings.standingRules
@@ -531,7 +547,7 @@ fun JarvisSettingsScreen(
             SettingsCard(
                 icon = Icons.Filled.Shield,
                 title = "Multi-AI keys",
-                subtitle = "Gemini, ChatGPT and Claude — your own API keys. They stay on this phone and are never shared.",
+                subtitle = "Gemini, ChatGPT, Claude and Groq — your own API keys. They stay on this phone and are never shared.",
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -637,6 +653,34 @@ fun JarvisSettingsScreen(
                         Text("Save", fontWeight = FontWeight.Bold)
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsTextSaveRow(
+                    value = groqApiKeyDraft,
+                    onValueChange = { groqApiKeyDraft = it },
+                    label = "Groq API key",
+                    placeholder = "gsk_...",
+                    isSecret = true,
+                    inputTestTag = "settings_groq_key_input",
+                    buttonTestTag = "settings_save_groq_key_button",
+                    onSave = { onSaveGroqApiKey(groqApiKeyDraft) }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsTextSaveRow(
+                    value = groqModelDraft,
+                    onValueChange = { groqModelDraft = it },
+                    label = "Groq model",
+                    placeholder = "openai/gpt-oss-20b",
+                    isSecret = false,
+                    inputTestTag = "settings_groq_model_input",
+                    buttonTestTag = "settings_save_groq_model_button",
+                    onSave = { onSaveGroqModel(groqModelDraft) }
+                )
+                Text(
+                    text = "Groq is Jarvis's fast fallback brain. Its free tier has rate limits.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JarvisTextMuted
+                )
+
             }
         }
 
@@ -681,6 +725,48 @@ fun JarvisSettingsScreen(
                         Text("Save", fontWeight = FontWeight.Bold)
                     }
                 }
+            }
+        }
+
+        // Fish Audio voice — Sir's own key and selected Discovery voice ID.
+        item {
+            SettingsCard(
+                icon = Icons.Filled.RecordVoiceOver,
+                title = "Fish Audio voice",
+                subtitle = "Your own Fish Audio API key and voice ID. When saved, Jarvis speaks with Fish Audio and falls back to the phone voice if it fails. Keys stay on this phone."
+            ) {
+                SettingsTextSaveRow(
+                    value = fishAudioApiKeyDraft,
+                    onValueChange = { fishAudioApiKeyDraft = it },
+                    label = "Fish Audio API key",
+                    placeholder = "Your Fish Audio key",
+                    isSecret = true,
+                    inputTestTag = "settings_fish_audio_key_input",
+                    buttonTestTag = "settings_save_fish_audio_key_button",
+                    onSave = { onSaveFishAudioApiKey(fishAudioApiKeyDraft) }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsTextSaveRow(
+                    value = fishAudioVoiceIdDraft,
+                    onValueChange = { fishAudioVoiceIdDraft = it },
+                    label = "Fish Audio voice ID",
+                    placeholder = "Discovery voice model ID",
+                    isSecret = false,
+                    inputTestTag = "settings_fish_audio_voice_input",
+                    buttonTestTag = "settings_save_fish_audio_voice_button",
+                    onSave = { onSaveFishAudioVoiceId(fishAudioVoiceIdDraft) }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsTextSaveRow(
+                    value = fishAudioModelDraft,
+                    onValueChange = { fishAudioModelDraft = it },
+                    label = "Fish Audio model",
+                    placeholder = "s3-pro-free",
+                    isSecret = false,
+                    inputTestTag = "settings_fish_audio_model_input",
+                    buttonTestTag = "settings_save_fish_audio_model_button",
+                    onSave = { onSaveFishAudioModel(fishAudioModelDraft) }
+                )
             }
         }
 
@@ -1003,6 +1089,57 @@ fun JarvisSettingsScreen(
                     Text("Reset Defaults", color = JarvisAlertRed)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsTextSaveRow(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    isSecret: Boolean,
+    inputTestTag: String,
+    buttonTestTag: String,
+    onSave: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            label = { Text(label) },
+            placeholder = { Text(placeholder) },
+            visualTransformation = if (isSecret) {
+                PasswordVisualTransformation()
+            } else {
+                VisualTransformation.None
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = JarvisCyan,
+                unfocusedBorderColor = JarvisBorder,
+                focusedTextColor = JarvisTextPrimary,
+                unfocusedTextColor = JarvisTextPrimary,
+                focusedLabelColor = JarvisCyan,
+                unfocusedLabelColor = JarvisTextMuted
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .testTag(inputTestTag)
+        )
+        Button(
+            onClick = onSave,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = JarvisCyan,
+                contentColor = JarvisNavy
+            ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .height(52.dp)
+                .testTag(buttonTestTag)
+        ) {
+            Text("Save", fontWeight = FontWeight.Bold)
         }
     }
 }

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import android.telecom.Call
-import android.telecom.CallResponse
 import android.telecom.CallScreeningService
 import android.telecom.TelecomManager
 
@@ -41,7 +40,7 @@ class JarvisCallScreeningService : CallScreeningService() {
             // caller counts as unverified when screening is turned on.
             val verified = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 details.callerNumberVerificationStatus ==
-                    Call.Details.VERIFICATION_STATUS_PASSED
+                    CallScreeningService.VERIFICATION_STATUS_PASSED
             } else {
                 false
             }
@@ -50,7 +49,7 @@ class JarvisCallScreeningService : CallScreeningService() {
             if (blocked) {
                 respondToCall(
                     details,
-                    CallResponse.Builder()
+                    CallScreeningService.CallResponse.Builder()
                         .setDisallowCall(true)
                         .setRejectCall(true)
                         .setSkipCallLog(false)
@@ -60,7 +59,7 @@ class JarvisCallScreeningService : CallScreeningService() {
             } else {
                 respondToCall(
                     details,
-                    CallResponse.Builder()
+                    CallScreeningService.CallResponse.Builder()
                         .setDisallowCall(false)
                         .setRejectCall(false)
                         .setSkipCallLog(false)
@@ -73,7 +72,7 @@ class JarvisCallScreeningService : CallScreeningService() {
             runCatching {
                 respondToCall(
                     details,
-                    CallResponse.Builder()
+                    CallScreeningService.CallResponse.Builder()
                         .setDisallowCall(false)
                         .setRejectCall(false)
                         .setSkipCallLog(false)

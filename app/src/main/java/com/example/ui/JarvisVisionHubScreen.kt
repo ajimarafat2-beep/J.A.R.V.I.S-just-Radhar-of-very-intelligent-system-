@@ -175,7 +175,7 @@ fun JarvisVisionHubScreen(
             onSendMessageWithImage = onSendMessageWithImage
         )
 
-        FoodCaloriesCard(context = context)
+        FoodCaloriesCard(context = context, onSendMessageWithImage = onSendMessageWithImage)
 
         ScreenVisionCard(
             context = context,
@@ -407,7 +407,10 @@ private fun IdentifyRecommendCard(
 // ------------------------------------------------------------ M13: Food calories
 
 @Composable
-private fun FoodCaloriesCard(context: Context) {
+private fun FoodCaloriesCard(
+    context: Context,
+    onSendMessageWithImage: (String, Bitmap) -> Unit
+) {
     val scope = rememberCoroutineScope()
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     val pickImage = rememberImagePicker(context, scope) { picked -> bitmap = picked }

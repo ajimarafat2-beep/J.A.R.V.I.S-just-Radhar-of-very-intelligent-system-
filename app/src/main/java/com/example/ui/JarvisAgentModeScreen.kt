@@ -61,6 +61,14 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
+import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisSurface
+import com.example.ui.theme.JarvisSurfaceElevated
+import com.example.ui.theme.JarvisTextMuted
+import com.example.ui.theme.JarvisTextPrimary
 
 /**
  * Agent Mode (2026-11-30 spec) — the first screen after setup.

@@ -35,6 +35,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.license.LicenseManager
 import com.example.license.LicenseTier
+import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisSurface
+import com.example.ui.theme.JarvisTextMuted
+import com.example.ui.theme.JarvisTextPrimary
 
 /**
  * License gate (2026-11-30 spec, sections 10–11).

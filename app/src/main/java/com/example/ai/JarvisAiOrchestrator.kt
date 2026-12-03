@@ -1196,6 +1196,12 @@ class JarvisAiOrchestrator {
         val multiText = runCatching { MultiAiClient().chat(prompt, settings.openAiApiKey, settings.anthropicApiKey) }.getOrNull()
             ?.trim()?.takeIf { it.isNotBlank() }
         if (!multiText.isNullOrBlank()) return multiText
+        // Groq — fast OpenAI-compatible fallback brain. The key and model
+        // come only from Settings; the free tier is rate-limited.
+        if (!settings.groqApiKey.isNullOrBlank()) {
+            val groqText = runCatching { tryGroqBrain(prompt, settings) }.getOrNull()
+            if (!groqText.isNullOrBlank()) return groqText.trim()
+        }
         // M54 — FreeLLMAPI: one key, 87 free providers, auto-failover.
         // Last resort, only when a FreeLLM key is saved in Jarvis Lab → Brain.
         if (!settings.freeLlmApiKey.isNullOrBlank()) {
@@ -1204,6 +1210,44 @@ class JarvisAiOrchestrator {
         }
         return null
     }
+
+    /**
+     * Groq — OpenAI-compatible chat completions endpoint. Reasoning is
+     * hidden so Jarvis speaks only the final answer, never model thinking.
+     */
+    private suspend fun tryGroqBrain(prompt: String, settings: JarvisSettings): String? =
+        withContext(Dispatchers.IO) {
+            val key = settings.groqApiKey.trim()
+            val model = settings.groqModel.trim().ifBlank { "openai/gpt-oss-20b" }
+            if (key.isEmpty()) return@withContext null
+            val body = JSONObject().apply {
+                put("model", model)
+                put("messages", JSONArray().apply {
+                    put(JSONObject().apply { put("role", "user"); put("content", prompt) })
+                })
+                put("reasoning_format", "hidden")
+                put("max_completion_tokens", 2048)
+                put("temperature", 0.7)
+            }.toString()
+            val request = Request.Builder()
+                .url("https://api.groq.com/openai/v1/chat/completions")
+                .header("Authorization", "Bearer $key")
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .build()
+            val client = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build()
+            runCatching {
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@runCatching null
+                    val text = response.body?.string() ?: return@runCatching null
+                    val choices = JSONObject(text).optJSONArray("choices") ?: return@runCatching null
+                    if (choices.length() == 0) return@runCatching null
+                    choices.getJSONObject(0).optJSONObject("message")?.optString("content")
+                }
+            }.getOrNull()
+        }
 
     /**
      * FreeLLMAPI (M54) — OpenAI-compatible chat completions endpoint.

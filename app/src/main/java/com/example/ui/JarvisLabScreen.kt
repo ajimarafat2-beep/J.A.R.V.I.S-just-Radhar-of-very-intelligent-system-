@@ -43,6 +43,16 @@ import com.example.agent.AgentRoute
 import com.example.agent.JarvisAgentUiState
 import com.example.agent.MessageSender
 import com.example.settings.JarvisSettingsRepository
+import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisEmerald
+import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisPurple
+import com.example.ui.theme.JarvisSurface
+import com.example.ui.theme.JarvisSurfaceElevated
+import com.example.ui.theme.JarvisTextMuted
+import com.example.ui.theme.JarvisTextPrimary
 
 /**
  * Jarvis Lab — one home for the complete release's new hubs (M1–M72).

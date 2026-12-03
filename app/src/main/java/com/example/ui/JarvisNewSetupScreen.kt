@@ -46,6 +46,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.util.Locale
+import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisSurface
+import com.example.ui.theme.JarvisTextMuted
+import com.example.ui.theme.JarvisTextPrimary
 
 /**
  * New Setup Screen (2026-11-30 spec).

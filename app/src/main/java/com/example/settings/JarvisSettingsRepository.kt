@@ -48,7 +48,13 @@ data class JarvisSettings(
     val writeActionsEnabled: Boolean = false,
     val sixAmBriefingEnabled: Boolean = false,
     val freeLlmApiKey: String = "",
-    val freeLlmBaseUrl: String = "https://api.freellmapi.com"
+    val freeLlmBaseUrl: String = "https://api.freellmapi.com",
+    // Groq fast fallback brain + Fish Audio voice (2026-12-03).
+    val groqApiKey: String = "",
+    val groqModel: String = "openai/gpt-oss-20b",
+    val fishAudioApiKey: String = "",
+    val fishAudioVoiceId: String = "",
+    val fishAudioModel: String = "s3-pro-free"
 )
 
 class JarvisSettingsRepository(context: Context) {
@@ -114,7 +120,15 @@ class JarvisSettingsRepository(context: Context) {
             freeLlmApiKey = prefs.getString(KEY_FREE_LLM_API_KEY, "") ?: "",
             freeLlmBaseUrl = (prefs.getString(KEY_FREE_LLM_BASE_URL, "https://api.freellmapi.com")
                 ?: "https://api.freellmapi.com").takeIf { it.isNotBlank() }
-                ?: "https://api.freellmapi.com"
+                ?: "https://api.freellmapi.com",
+            groqApiKey = prefs.getString(KEY_GROQ_API_KEY, "") ?: "",
+            groqModel = (prefs.getString(KEY_GROQ_MODEL, "openai/gpt-oss-20b")
+                ?: "openai/gpt-oss-20b").takeIf { it.isNotBlank() }
+                ?: "openai/gpt-oss-20b",
+            fishAudioApiKey = prefs.getString(KEY_FISH_AUDIO_API_KEY, "") ?: "",
+            fishAudioVoiceId = prefs.getString(KEY_FISH_AUDIO_VOICE_ID, "") ?: "",
+            fishAudioModel = (prefs.getString(KEY_FISH_AUDIO_MODEL, "s3-pro-free")
+                ?: "s3-pro-free").takeIf { it.isNotBlank() } ?: "s3-pro-free"
         )
     }
 
@@ -293,6 +307,38 @@ class JarvisSettingsRepository(context: Context) {
         _settings.update { it.copy(freeLlmBaseUrl = clean) }
     }
 
+    /** Groq key/model — entered by Sir in Settings, never hard-coded. */
+    fun setGroqApiKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().putString(KEY_GROQ_API_KEY, clean).apply()
+        _settings.update { it.copy(groqApiKey = clean) }
+    }
+
+    fun setGroqModel(model: String) {
+        val clean = model.trim().takeIf { it.isNotBlank() } ?: "openai/gpt-oss-20b"
+        prefs.edit().putString(KEY_GROQ_MODEL, clean).apply()
+        _settings.update { it.copy(groqModel = clean) }
+    }
+
+    /** Fish Audio key/voice/model — entered by Sir in Settings, never hard-coded. */
+    fun setFishAudioApiKey(key: String) {
+        val clean = key.trim()
+        prefs.edit().putString(KEY_FISH_AUDIO_API_KEY, clean).apply()
+        _settings.update { it.copy(fishAudioApiKey = clean) }
+    }
+
+    fun setFishAudioVoiceId(voiceId: String) {
+        val clean = voiceId.trim()
+        prefs.edit().putString(KEY_FISH_AUDIO_VOICE_ID, clean).apply()
+        _settings.update { it.copy(fishAudioVoiceId = clean) }
+    }
+
+    fun setFishAudioModel(model: String) {
+        val clean = model.trim().takeIf { it.isNotBlank() } ?: "s3-pro-free"
+        prefs.edit().putString(KEY_FISH_AUDIO_MODEL, clean).apply()
+        _settings.update { it.copy(fishAudioModel = clean) }
+    }
+
     fun resetToDefaults() {
         prefs.edit().clear().apply()
         _settings.value = JarvisSettings()
@@ -329,6 +375,11 @@ class JarvisSettingsRepository(context: Context) {
         private const val KEY_SIX_AM_BRIEFING = "six_am_briefing_enabled"
         private const val KEY_FREE_LLM_API_KEY = "free_llm_api_key"
         private const val KEY_FREE_LLM_BASE_URL = "free_llm_base_url"
+        private const val KEY_GROQ_API_KEY = "groq_api_key"
+        private const val KEY_GROQ_MODEL = "groq_model"
+        private const val KEY_FISH_AUDIO_API_KEY = "fish_audio_api_key"
+        private const val KEY_FISH_AUDIO_VOICE_ID = "fish_audio_voice_id"
+        private const val KEY_FISH_AUDIO_MODEL = "fish_audio_model"
 
         private val jarvisPhoneticVariants = listOf(
             "jarvis", "jarves", "jarvish", "jervis", "charvis", "charves",

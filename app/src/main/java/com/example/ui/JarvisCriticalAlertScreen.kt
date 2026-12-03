@@ -39,6 +39,15 @@ import androidx.compose.ui.unit.dp
 import com.example.voice.VoicePhase
 import kotlinx.coroutines.delay
 import java.util.Locale
+import com.example.ui.theme.JarvisAlertRed
+import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisEmerald
+import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisSurfaceElevated
+import com.example.ui.theme.JarvisTextMuted
+import com.example.ui.theme.JarvisTextPrimary
 
 /**
  * Critical Alert UI (M24) + Privacy Bar (M25) + bottom status strip (M17)

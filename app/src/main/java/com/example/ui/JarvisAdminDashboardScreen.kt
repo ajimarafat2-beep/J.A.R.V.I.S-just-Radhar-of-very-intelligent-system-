@@ -49,6 +49,16 @@ import com.example.queue.OfflineTaskEntity
 import com.example.queue.TaskStatus
 import com.example.settings.JarvisSettings
 import org.json.JSONArray
+import com.example.ui.theme.JarvisAlertRed
+import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisEmerald
+import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisSurface
+import com.example.ui.theme.JarvisSurfaceElevated
+import com.example.ui.theme.JarvisTextMuted
+import com.example.ui.theme.JarvisTextPrimary
 
 /**
  * Admin Dashboard (2026-11-30 spec + 5 reference images, combined).

@@ -3,6 +3,7 @@ package com.example.voice
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -15,13 +16,20 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import com.example.ai.FishAudioClient
 import com.example.permissions.PermissionHelper
 import com.example.settings.AppLanguage
 import com.example.settings.JarvisSettings
 import com.example.settings.JarvisSettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 
@@ -66,6 +74,15 @@ class JarvisVoiceEngine(
     private var currentSettings = JarvisSettings()
     private var liveSessionActive = false
     private var wakeModeActive = false
+
+    // Fish Audio playback. The generation counter prevents a cancelled or
+    // replaced request from speaking after Sir has interrupted Jarvis.
+    private val fishJob = SupervisorJob()
+    private val fishScope = CoroutineScope(fishJob + Dispatchers.Main)
+    private var fishSynthesisJob: Job? = null
+    private var fishPlayer: MediaPlayer? = null
+    private var fishAudioFile: File? = null
+    private var fishGeneration = 0
 
     private val _phase = MutableStateFlow(VoicePhase.IDLE)
     val phase: StateFlow<VoicePhase> = _phase.asStateFlow()
@@ -307,17 +324,110 @@ class JarvisVoiceEngine(
 
     fun speak(text: String, settings: JarvisSettings) {
         currentSettings = settings
-        if (!ttsReady) {
-            onVoiceError("Voice is not ready yet — please try again in a moment.")
-            handleSpeechCompleted()
-            return
-        }
         val cleanText = formatForClearSpeech(text)
         if (cleanText.isEmpty()) {
             handleSpeechCompleted()
             return
         }
 
+        // Fish Audio is the selected Jarvis voice when Sir has saved his
+        // own key. Any network/API/playback failure falls back to the
+        // phone voice, so a Fish Audio problem never silences Jarvis.
+        if (settings.fishAudioApiKey.isNotBlank() &&
+            !settings.offlineIsolationMode && isNetworkOnline()
+        ) {
+            speakWithFishAudio(cleanText, settings)
+            return
+        }
+        speakWithAndroidTts(cleanText, settings)
+    }
+
+    private fun speakWithFishAudio(cleanText: String, settings: JarvisSettings) {
+        stopFishPlayback()
+        runCatching { textToSpeech?.stop() }
+        val generation = ++fishGeneration
+        _phase.value = VoicePhase.SPEAKING
+        if (settings.bargeInEnabled) startBargeInMonitoring()
+
+        val locale = resolveTtsLocale(cleanText, settings.language)
+        val languageTag = when (locale.language) {
+            "en" -> "en"
+            "hi" -> "hi"
+            else -> null
+        }
+        fishSynthesisJob = fishScope.launch {
+            val bytes = runCatching {
+                FishAudioClient().synthesize(
+                    text = cleanText,
+                    apiKey = settings.fishAudioApiKey,
+                    voiceId = settings.fishAudioVoiceId,
+                    model = settings.fishAudioModel,
+                    languageTag = languageTag,
+                    speechRate = settings.speechRate
+                )
+            }.getOrNull()
+            if (generation != fishGeneration) return@launch
+            if (bytes == null || !playFishAudio(bytes, cleanText, settings, generation)) {
+                speakWithAndroidTts(cleanText, settings)
+            }
+        }
+    }
+
+    private fun playFishAudio(
+        bytes: ByteArray,
+        cleanText: String,
+        settings: JarvisSettings,
+        generation: Int
+    ): Boolean {
+        return runCatching {
+            val file = File(appContext.cacheDir, "jarvis-fish-voice.mp3")
+            file.writeBytes(bytes)
+            fishAudioFile = file
+            val player = MediaPlayer()
+            fishPlayer = player
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener {
+                if (generation == fishGeneration) {
+                    runCatching { it.start() }
+                }
+            }
+            player.setOnCompletionListener {
+                if (generation == fishGeneration) {
+                    stopFishPlayback()
+                    handleSpeechCompleted()
+                }
+            }
+            player.setOnErrorListener { _, _, _ ->
+                if (generation == fishGeneration) {
+                    stopFishPlayback()
+                    speakWithAndroidTts(cleanText, settings)
+                }
+                true
+            }
+            player.prepareAsync()
+            true
+        }.getOrElse {
+            stopFishPlayback()
+            false
+        }
+    }
+
+    private fun stopFishPlayback() {
+        fishSynthesisJob?.cancel()
+        fishSynthesisJob = null
+        runCatching { fishPlayer?.stop() }
+        runCatching { fishPlayer?.release() }
+        fishPlayer = null
+        runCatching { fishAudioFile?.delete() }
+        fishAudioFile = null
+    }
+
+    private fun speakWithAndroidTts(cleanText: String, settings: JarvisSettings) {
+        if (!ttsReady) {
+            onVoiceError("Voice is not ready yet — please try again in a moment.")
+            handleSpeechCompleted()
+            return
+        }
         val targetLocale = resolveTtsLocale(cleanText, settings.language)
         applyClearestVoiceForLocale(targetLocale)
         val clearRate = settings.speechRate.coerceIn(0.65f, 1.45f)
@@ -331,6 +441,8 @@ class JarvisVoiceEngine(
     }
 
     fun stopSpeakingOnly() {
+        fishGeneration++
+        stopFishPlayback()
         stopBargeInMonitoring()
         runCatching { textToSpeech?.stop() }
         if (_phase.value == VoicePhase.SPEAKING) {
@@ -608,6 +720,9 @@ class JarvisVoiceEngine(
     fun release() {
         wakeModeActive = false
         liveSessionActive = false
+        fishGeneration++
+        stopFishPlayback()
+        fishJob.cancel()
         _voiceRmsLevel.value = 0f
         mainHandler.post {
             runCatching { speechRecognizer?.destroy() }

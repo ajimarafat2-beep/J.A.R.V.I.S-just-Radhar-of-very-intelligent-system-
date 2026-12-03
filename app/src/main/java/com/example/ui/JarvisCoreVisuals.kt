@@ -36,8 +36,25 @@ import com.example.ui.theme.JarvisGoldDim
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
-private val OrbTiltAngles = floatArrayOf(0f, 58f, 118f)
+private val OrbTiltAngles = floatArrayOf(0f, 28f, 58f, 88f, 118f, 148f)
+
+/** Dense MCU-style golden wire sphere points, computed once. */
+private val McuGoldenOrbPoints: List<Triple<Float, Float, Float>> by lazy {
+    val count = 132
+    val goldenAngle = PI * (3.0 - sqrt(5.0))
+    List(count) { index ->
+        val y = 1.0 - (index.toDouble() / (count - 1)) * 2.0
+        val ringRadius = sqrt((1.0 - y * y).coerceAtLeast(0.0))
+        val theta = goldenAngle * index
+        Triple(
+            (cos(theta) * ringRadius).toFloat(),
+            y.toFloat(),
+            (sin(theta) * ringRadius).toFloat()
+        )
+    }
+}
 private val OrbNucleusHighlight = Color(0xFFFFF9C4)
 private val OrbCream = Color(0xFFFFF8E1)
 private val OrbDarkAmber = Color(0xFF7A4E00).copy(alpha = 0.85f)
@@ -212,6 +229,60 @@ fun JarvisHologramOrb(
                                 topLeft = tendrilTopLefts[idx],
                                 size = tendrilSizes[idx],
                                 style = tendrilStroke
+                            )
+                        }
+                    }
+
+                    // 2b. MCU golden orb: dense wire sphere + bright particles.
+                    // This is the reference Sir sent — many fine gold lines,
+                    // a glowing core, and no empty shell while Jarvis works.
+                    if (activeGold && showParticles) {
+                        val wireColor = Color(0xFFFFC400)
+                        val wireStroke = Stroke(width = strokeBase * 0.42f, cap = StrokeCap.Round)
+                        for (latStep in -3..3) {
+                            val lat = latStep * 0.24f
+                            val latRadius = radius * 0.88f * sqrt((1f - lat * lat).coerceAtLeast(0f))
+                            drawOval(
+                                color = wireColor.copy(alpha = 0.34f),
+                                topLeft = Offset(
+                                    center.x - latRadius,
+                                    center.y + lat * radius * 0.88f - latRadius * 0.16f
+                                ),
+                                size = Size(latRadius * 2f, latRadius * 0.32f),
+                                style = wireStroke
+                            )
+                        }
+
+                        val rot = curSpinPrimary * PI.toFloat() / 180f
+                        val cosRot = cos(rot)
+                        val sinRot = sin(rot)
+                        McuGoldenOrbPoints.forEachIndexed { index, point ->
+                            val rotatedX = point.first * cosRot + point.third * sinRot
+                            val rotatedZ = -point.first * sinRot + point.third * cosRot
+                            val depth = (rotatedZ + 1f) / 2f
+                            val px = center.x + rotatedX * radius * 0.88f * audioBoost
+                            val py = center.y + point.second * radius * 0.88f
+                            drawCircle(
+                                color = if (index % 5 == 0) {
+                                    OrbCream.copy(alpha = 0.35f + depth * 0.65f)
+                                } else {
+                                    wireColor.copy(alpha = 0.22f + depth * 0.72f)
+                                },
+                                radius = strokeBase * (0.28f + depth * 0.48f),
+                                center = Offset(px, py)
+                            )
+                        }
+
+                        for (ring in 0 until 3) {
+                            val swirlRadius = radius * (0.18f + ring * 0.085f)
+                            drawArc(
+                                color = OrbCream.copy(alpha = 0.72f - ring * 0.14f),
+                                startAngle = curSpinCounter + ring * 67f,
+                                sweepAngle = 235f,
+                                useCenter = false,
+                                topLeft = Offset(center.x - swirlRadius, center.y - swirlRadius),
+                                size = Size(swirlRadius * 2f, swirlRadius * 2f),
+                                style = Stroke(width = strokeBase * 0.55f, cap = StrokeCap.Round)
                             )
                         }
                     }

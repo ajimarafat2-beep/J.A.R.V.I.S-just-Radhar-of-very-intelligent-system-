@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import android.telecom.Call
 import android.telecom.CallScreeningService
+import android.telecom.Connection
 import android.telecom.TelecomManager
 
 /**
@@ -40,7 +41,7 @@ class JarvisCallScreeningService : CallScreeningService() {
             // caller counts as unverified when screening is turned on.
             val verified = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 details.callerNumberVerificationStatus ==
-                    CallScreeningService.VERIFICATION_STATUS_PASSED
+                    Connection.VERIFICATION_STATUS_PASSED
             } else {
                 false
             }

@@ -1,13 +1,8 @@
 package com.example.agent
 
 import android.app.Application
-import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.content.ServiceConnection
-import android.os.IBinder
 import android.graphics.Bitmap
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -23,44 +18,57 @@ import com.example.connector.UniversalConnector
 import com.example.control.JarvisAccessibilityService
 import com.example.control.JarvisPhoneControlManager
 import com.example.control.PhoneRingerMode
+import com.example.crypto.AiProviderOption
+import com.example.crypto.JarvisSecurePrefs
+import com.example.crypto.TtsProviderOption
 import com.example.data.CreationMediaType
+import com.example.data.FamilyIdentityEntity
+import com.example.data.JarvisCloudSyncRepository
 import com.example.data.JarvisCreationsRepository
+import com.example.data.MemoryEntity
+import com.example.family.FaceScanOutcome
+import com.example.family.FamilyFaceGuardEngine
+import com.example.guard.JarvisCallStateMonitor
+import com.example.guard.JarvisGuardCoordinator
+import com.example.license.JarvisLicenseManager
+import com.example.license.JarvisLicenseTier
 import com.example.nlp.LocalNlpEngine
 import com.example.permissions.PermissionHelper
-import com.example.queue.ChatMessageEntity
-import com.example.queue.ChatMessageJson
 import com.example.queue.JarvisLocalDatabase
 import com.example.queue.OfflineTaskEntity
 import com.example.queue.OfflineTaskManager
-import com.example.queue.ReminderEntity
-import com.example.queue.TaskStatus
 import com.example.queue.TaskType
 import com.example.security.JarvisSecurityEngine
 import com.example.security.JarvisShieldStateHolder
+import com.example.security.ThreatLevel
+import com.example.avatar.AvatarAnimationMode
+import com.example.avatar.AvatarSizeOption
+import com.example.avatar.AvatarStyle
+import com.example.avatar.RobotHeadShape
 import com.example.settings.AppLanguage
 import com.example.settings.JarvisSettingsRepository
 import com.example.smarthome.JarvisSmartHomeManager
 import com.example.smarthome.SmartDeviceType
 import com.example.voice.JarvisVoiceEngine
-import com.example.voice.JarvisVoiceService
 import com.example.voice.VoicePhase
+import com.example.wearable.JarvisWearableHubManager
+import com.example.wearable.WatchFacePreset
+import com.example.wearable.WatchTab
+import com.example.wearable.WorkoutType
 import com.example.wifi.JarvisWifiManager
 import com.google.firebase.ai.type.AspectRatio
 import com.google.firebase.firestore.FirebaseFirestoreException
+import android.view.KeyEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import java.util.UUID
 
 class JarvisAgentViewModel(
@@ -74,143 +82,75 @@ class JarvisAgentViewModel(
 
     private val appContext = application.applicationContext
     private val settingsRepo = JarvisSettingsRepository(appContext)
-    private val localDatabase = JarvisLocalDatabase.getInstance(appContext)
-    private val chatDao = localDatabase.chatMessageDao()
-    private val reminderDao = localDatabase.reminderDao()
-    private val memoryStore = MemoryStore(appContext)
-    private val routineEngine = RoutineEngine(appContext)
-    // Slice B private prefs (morning-briefing choice + current conversation).
-    // Slice C owns the Settings toggle; it reads the same choice through
-    // setMorningBriefingEnabled() / morningBriefingEnabled in uiState.
-    private val sliceBPrefs = appContext.getSharedPreferences("jarvis_slice_b_prefs", Context.MODE_PRIVATE)
-    private var currentConversationId: String =
-        sliceBPrefs.getString(KEY_CURRENT_CONVERSATION, null) ?: UUID.randomUUID().toString()
-    private var sessionStartMillis: Long = 0L
+    private val securePrefs = JarvisSecurePrefs(appContext)
+    private val licenseManager = JarvisLicenseManager(appContext)
+    private val cloudSyncRepo = JarvisCloudSyncRepository(appContext)
+    private val localDb = JarvisLocalDatabase.getInstance(appContext)
+    private val smartReminderAdvisor = SmartReminderAdvisor(appContext)
+    private val callStateMonitor = JarvisCallStateMonitor(appContext)
+
     private val bluetoothManager = JarvisBluetoothManager(appContext)
     private val wifiManager = JarvisWifiManager(appContext)
     private val connector = UniversalConnector(appContext)
     private val smartHomeManager = JarvisSmartHomeManager(appContext)
     private val nlpEngine = LocalNlpEngine(appContext)
-    private val aiOrchestrator = JarvisAiOrchestrator()
+    private val aiOrchestrator = JarvisAiOrchestrator(appContext)
     private val accountsManager = ConnectedAccountsManager(appContext)
     private val phoneControlManager = JarvisPhoneControlManager(appContext)
+    private val wearableHubManager = JarvisWearableHubManager(appContext, bluetoothManager)
 
     private lateinit var taskManager: OfflineTaskManager
     private lateinit var offlineEngine: OfflineActionEngine
-    // The voice engine lives in JarvisVoiceService (foreground service) so the
-    // wake word keeps working in the background / while locked. This ViewModel
-    // binds to the service and drives the same engine instance.
-    private var voiceService: JarvisVoiceService? = null
-    private val voiceEngine: JarvisVoiceEngine?
-        get() = voiceService?.getEngine()
-    private var voiceStreamsCollected = false
-    private var pendingWakeStart = false
-    private var voiceServiceBound = false
-    private var sendJob: Job? = null
-
-    private val voiceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val service = (binder as? JarvisVoiceService.VoiceBinder)?.getService() ?: return
-            voiceService = service
-            voiceServiceBound = true
-            service.setCallbacks(object : JarvisVoiceService.VoiceCallbacks {
-                override fun onTranscriptReady(text: String) {
-                    sendMessage(text)
-                }
-
-                override fun onWakeTriggered() {
-                    _uiState.update {
-                        it.copy(
-                            edgeBorderMode = true,
-                            voiceNotice = "Wake word detected — Edge Core active, listening clearly, Sir."
-                        )
-                    }
-                }
-
-                override fun onVoiceError(err: String) {
-                    _uiState.update { it.copy(voiceNotice = err) }
-                }
-            })
-            voiceEngine?.updateSettings(settingsRepo.settings.value)
-            collectVoiceStreams()
-            if (settingsRepo.settings.value.wakeWordEnabled &&
-                PermissionHelper.hasMicrophonePermission(appContext) &&
-                voiceEngine?.phase?.value == VoicePhase.IDLE
-            ) {
-                service.startWakeListener()
-            }
-            if (pendingWakeStart) {
-                pendingWakeStart = false
-                startOrInterruptLiveVoice()
-            }
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            voiceService = null
-            voiceServiceBound = false
-        }
-    }
-
-    private fun collectVoiceStreams() {
-        val engine = voiceEngine ?: return
-        if (voiceStreamsCollected) return
-        voiceStreamsCollected = true
-        viewModelScope.launch {
-            engine.phase.collect { p ->
-                _uiState.update { it.copy(voicePhase = p) }
-                // Edge light follows speaking/working: when the voice goes idle
-                // the light fades back to invisible.
-                if (p == VoicePhase.IDLE) {
-                    _uiState.update { it.copy(edgeBorderMode = false) }
-                }
-            }
-        }
-        viewModelScope.launch { engine.partialText.collect { t -> _uiState.update { it.copy(liveTranscript = t) } } }
-        viewModelScope.launch { engine.voiceRmsLevel.collect { r -> _liveVoiceRmsLevel.value = r } }
-    }
-
-    private fun bindVoiceService() {
-        if (voiceServiceBound) return
-        val intent = Intent(appContext, JarvisVoiceService::class.java)
-        runCatching {
-            appContext.bindService(intent, voiceConnection, Context.BIND_AUTO_CREATE)
-        }
-    }
-
-    /** Called when the app was opened by the wake word while nothing was bound. */
-    fun onWakeWordTriggeredFromBackground() {
-        pendingWakeStart = true
-        if (voiceServiceBound) {
-            pendingWakeStart = false
-            startOrInterruptLiveVoice()
-        } else {
-            bindVoiceService()
-        }
-    }
+    private var voiceEngine: JarvisVoiceEngine? = null
 
     private val _liveVoiceRmsLevel = MutableStateFlow(0f)
     val liveVoiceRmsLevel: StateFlow<Float> = _liveVoiceRmsLevel.asStateFlow()
+    private var happyPulseJob: Job? = null
+
+    private fun isSelectedByokKeyMissing(provider: AiProviderOption): Boolean {
+        return provider != AiProviderOption.AUTO_FIREBASE && securePrefs.getByokKey(provider).isBlank()
+    }
+
+    private fun triggerHappyPulse() {
+        happyPulseJob?.cancel()
+        happyPulseJob = viewModelScope.launch {
+            _uiState.update { it.copy(happyPulseActive = true) }
+            delay(3200L)
+            _uiState.update { it.copy(happyPulseActive = false) }
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         JarvisAgentUiState(
             signedInDisplayName = userDisplayName,
+            signedInEmail = userEmail,
             settings = settingsRepo.settings.value,
             wirelessPermissionsGranted = PermissionHelper.hasAllWirelessPermissions(appContext),
             micPermissionGranted = PermissionHelper.hasMicrophonePermission(appContext),
             cameraPermissionGranted = PermissionHelper.hasCameraPermission(appContext),
             notificationPermissionGranted = PermissionHelper.hasNotificationPermission(appContext),
+            phoneStatePermissionGranted = PermissionHelper.hasPhoneStatePermission(appContext),
             missingWirelessPermissions = PermissionHelper.missingWirelessPermissions(appContext),
             phoneControlState = phoneControlManager.state.value,
             shieldState = JarvisShieldStateHolder.state.value,
+            guardState = JarvisGuardCoordinator.state.value,
+            licenseState = licenseManager.state.value,
+            activeByokAiProvider = securePrefs.getActiveAiProvider(),
+            activeByokTtsProvider = securePrefs.getActiveTtsProvider(),
+            appLockEnabled = securePrefs.isAppLockFlagFast(),
+            appLocked = securePrefs.isAppLockFlagFast(),
             nlpStatus = nlpEngine.status.value,
             smartDevices = smartHomeManager.devices.value,
             smartHubConfig = smartHomeManager.hubConfig.value,
             vaultUnlocked = accountsManager.vaultUnlocked.value,
             airbnbIcalUrl = accountsManager.airbnbIcalUrl.value,
             airbnbReservations = accountsManager.airbnbReservations.value,
-            bankPortals = accountsManager.bankPortals.value
+            bankPortals = accountsManager.bankPortals.value,
+            wearableState = wearableHubManager.state.value,
+            apiKeyMissing = false
         )
     )
+    private val initialAppLockFlag = securePrefs.isAppLockFlagFast()
     val uiState: StateFlow<JarvisAgentUiState> = _uiState.asStateFlow()
 
     init {
@@ -225,8 +165,7 @@ class JarvisAgentViewModel(
                     engineRoute = AiEngineRoute.GEMINI_CONVERSATION
                 )
                 _uiState.update { it.copy(messages = it.messages + msg) }
-                persistMessage(msg)
-                if (shouldSpeakReply()) {
+                if (settingsRepo.settings.value.voiceReplyEnabled) {
                     voiceEngine?.speak(msg.text, settingsRepo.settings.value)
                 }
             }
@@ -242,29 +181,30 @@ class JarvisAgentViewModel(
             voiceEngineProvider = { voiceEngine },
             phoneControlManager = phoneControlManager
         )
-        // The voice engine now lives in JarvisVoiceService (foreground service).
-        // Bind here; onServiceConnected wires the callbacks and starts the
-        // wake-word listener when it is enabled.
-        bindVoiceService()
-        observeAllStreams()
-        loadLatestConversation()
-        observeChatHistory()
-        // P2-13 / background hook: if the queue holds pending tasks, ask the
-        // background worker (Slice C) to run them; local flush is the fallback.
-        viewModelScope.launch(Dispatchers.IO) {
-            val pending = taskManager.tasks.first()
-                .count { it.status == TaskStatus.PENDING_NETWORK || it.status == TaskStatus.RUNNING }
-            if (pending > 0) enqueuePendingTasksInBackground()
-        }
-        // P2-13: morning briefing defaults ON — (re)schedule the daily run.
-        viewModelScope.launch(Dispatchers.IO) {
-            if (sliceBPrefs.getBoolean(KEY_MORNING_BRIEFING, true)) {
-                val hour = sliceBPrefs.getInt(KEY_MORNING_BRIEFING_HOUR, 8)
-                val minute = sliceBPrefs.getInt(KEY_MORNING_BRIEFING_MINUTE, 0)
-                tryScheduleDailyBackgroundWork(hour, minute, "morning_briefing")
+        voiceEngine = JarvisVoiceEngine(
+            context = appContext,
+            onTranscriptReady = { transcript -> sendMessage(transcript) },
+            onWakeTriggered = {
+                _uiState.update {
+                    it.copy(
+                        edgeBorderMode = true,
+                        voiceNotice = "Wake word detected — Edge Core active, listening clearly, Sir."
+                    )
+                }
+            },
+            onVoiceError = { err ->
+                _uiState.update { it.copy(voiceNotice = err) }
             }
+        )
+        observeAllStreams()
+        if (settingsRepo.settings.value.wakeWordEnabled && PermissionHelper.hasMicrophonePermission(appContext)) {
+            voiceEngine?.startWakeWordListener()
         }
         viewModelScope.launch(Dispatchers.IO) {
+            nlpEngine.refreshExternalModelStatus()
+            accountsManager.refreshVaultDefaultState()
+            val lockVerified = if (initialAppLockFlag) securePrefs.isAppLockEnabled() else false
+            val missingByok = isSelectedByokKeyMissing(securePrefs.getActiveAiProvider())
             val apps = connector.listInstalledApps()
             val websites = connector.getConnectedWebsites()
             val googleHome = smartHomeManager.isGoogleHomeInstalled()
@@ -273,6 +213,9 @@ class JarvisAgentViewModel(
             val bankApps = accountsManager.detectInstalledBankApps(apps)
             _uiState.update {
                 it.copy(
+                    appLockEnabled = lockVerified,
+                    appLocked = lockVerified,
+                    apiKeyMissing = missingByok,
                     installedApps = apps,
                     connectedWebsites = websites,
                     googleHomeInstalled = googleHome,
@@ -290,19 +233,73 @@ class JarvisAgentViewModel(
                 bluetoothManager.loadBondedDevices()
                 wifiManager.refreshActiveConnection()
             }
+            JarvisGuardCoordinator.refreshCapabilities(appContext)
+            callStateMonitor.startIfPermitted()
             aiOrchestrator.warmUpModels()
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             creationsRepository.upsertUserProfile(
-                displayName = userDisplayName ?: "Sir",
+                displayName = userDisplayName ?: settingsRepo.settings.value.addressName,
                 email = userEmail,
                 photoUrl = userPhotoUrl,
                 preferredLanguage = settingsRepo.settings.value.language.name
             )
+            // Hydrate license, persona, memories & family identities from Firestore when online
+            val cloudProfile = cloudSyncRepo.fetchUserProfile().getOrNull()
+            if (cloudProfile != null) {
+                cloudProfile.addressName?.takeIf { it.isNotBlank() }?.let {
+                    settingsRepo.setAddressName(it)
+                }
+                cloudProfile.wakeWord?.takeIf { it.isNotBlank() }?.let {
+                    settingsRepo.setWakeWord(it)
+                }
+                cloudProfile.butlerHumor?.let {
+                    settingsRepo.setButlerHumorLevel(it.toFloat())
+                }
+                val cloudHash = cloudProfile.licenseKeyHash
+                if (!cloudHash.isNullOrBlank()) {
+                    licenseManager.hydrateFromCloud(
+                        uid = currentUserId,
+                        email = userEmail,
+                        displayName = userDisplayName,
+                        cloudTierRaw = cloudProfile.licenseTier,
+                        cloudKeyHash = cloudHash
+                    )
+                }
+            }
+            val cloudFamilies = cloudSyncRepo.fetchFamilyIdentities()
+            cloudFamilies.forEach { localDb.familyIdentityDao().upsert(it) }
+            val cloudMemories = cloudSyncRepo.fetchMemories()
+            cloudMemories.forEach { localDb.memoryDao().upsert(it) }
         }
     }
 
     private fun observeAllStreams() {
+        viewModelScope.launch {
+            licenseManager.state.collect { lic ->
+                _uiState.update { it.copy(licenseState = lic) }
+            }
+        }
+        viewModelScope.launch {
+            JarvisGuardCoordinator.state.collect { guard ->
+                _uiState.update { it.copy(guardState = guard) }
+            }
+        }
+        viewModelScope.launch {
+            localDb.familyIdentityDao().observeAll().collect { list ->
+                _uiState.update { it.copy(familyIdentities = list) }
+            }
+        }
+        viewModelScope.launch {
+            localDb.memoryDao().observeAll().collect { list ->
+                _uiState.update { it.copy(memories = list) }
+            }
+        }
+        viewModelScope.launch {
+            smartReminderAdvisor.observeReminders().collect { list ->
+                _uiState.update { it.copy(reminders = list) }
+            }
+        }
         viewModelScope.launch {
             creationsRepository.observeCreations(currentUserId)
                 .catch { error ->
@@ -329,8 +326,11 @@ class JarvisAgentViewModel(
                 _uiState.update { it.copy(settings = s) }
             }
         }
-        // Voice phase / transcript / RMS streams are collected in
-        // collectVoiceStreams() once the voice service is bound.
+        voiceEngine?.let { engine ->
+            viewModelScope.launch { engine.phase.collect { p -> _uiState.update { it.copy(voicePhase = p) } } }
+            viewModelScope.launch { engine.partialText.collect { t -> _uiState.update { it.copy(liveTranscript = t) } } }
+            viewModelScope.launch { engine.voiceRmsLevel.collect { r -> _liveVoiceRmsLevel.value = r } }
+        }
         viewModelScope.launch { taskManager.isOnline.collect { o -> _uiState.update { it.copy(isOnline = o) } } }
         viewModelScope.launch { taskManager.tasks.collect { t -> _uiState.update { it.copy(tasks = t) } } }
         viewModelScope.launch { taskManager.metrics.collect { m -> _uiState.update { it.copy(taskMetrics = m) } } }
@@ -360,6 +360,11 @@ class JarvisAgentViewModel(
                 phoneControlManager.refreshState()
             }
         }
+        viewModelScope.launch {
+            wearableHubManager.state.collect { wearable ->
+                _uiState.update { it.copy(wearableState = wearable) }
+            }
+        }
     }
 
     fun toggleEdgeBorderMode() {
@@ -371,6 +376,7 @@ class JarvisAgentViewModel(
         val micOk = PermissionHelper.hasMicrophonePermission(appContext)
         val camOk = PermissionHelper.hasCameraPermission(appContext)
         val notifOk = PermissionHelper.hasNotificationPermission(appContext)
+        val phoneOk = PermissionHelper.hasPhoneStatePermission(appContext)
         val missingWireless = PermissionHelper.missingWirelessPermissions(appContext)
         _uiState.update {
             it.copy(
@@ -378,9 +384,12 @@ class JarvisAgentViewModel(
                 micPermissionGranted = micOk,
                 cameraPermissionGranted = camOk,
                 notificationPermissionGranted = notifOk,
+                phoneStatePermissionGranted = phoneOk,
                 missingWirelessPermissions = missingWireless
             )
         }
+        JarvisGuardCoordinator.refreshCapabilities(appContext)
+        callStateMonitor.startIfPermitted()
         JarvisShieldStateHolder.scanNowIfStaleAsync(appContext)
         viewModelScope.launch(Dispatchers.IO) {
             phoneControlManager.refreshState()
@@ -399,6 +408,7 @@ class JarvisAgentViewModel(
                 wifiManager.refreshActiveConnection()
             }
         }
+        wearableHubManager.refreshBluetoothPermissions()
     }
 
     // 24/7 Virus Shield & Threat Removal Actions
@@ -450,30 +460,7 @@ class JarvisAgentViewModel(
     fun openPhoneSystemPanel(panel: String) { phoneControlManager.openSystemControlPanel(panel) }
     fun openPhoneDialer(number: String) { phoneControlManager.openDialer(number) }
     fun openPhoneCameraApp(videoMode: Boolean) { phoneControlManager.openCameraApp(videoMode) }
-    fun setPhoneQuickTimer(minutes: Int) {
-        phoneControlManager.setQuickTimer(minutes)
-        // M37 — the big visual countdown reads this from the UI state.
-        _uiState.update {
-            it.copy(
-                quickTimerEndsAtMillis = if (minutes > 0) {
-                    System.currentTimeMillis() + minutes * 60_000L
-                } else 0L
-            )
-        }
-    }
-
-    /**
-     * M57 — clap-to-wake: when enabled, two sharp claps start live voice.
-     * Called on resume (and whenever the toggle changes) from MainActivity.
-     */
-    fun refreshClapListening() {
-        val engine = voiceEngine ?: return
-        if (_uiState.value.settings.clapToWakeEnabled) {
-            engine.startClapListening { startOrInterruptLiveVoice() }
-        } else {
-            engine.stopBargeInMonitoring()
-        }
-    }
+    fun setPhoneQuickTimer(minutes: Int) { phoneControlManager.setQuickTimer(minutes) }
 
     fun runAgentAndVoiceCheck(speakResult: Boolean = true) {
         refreshPermissions()
@@ -490,15 +477,7 @@ class JarvisAgentViewModel(
 
     fun startOrInterruptLiveVoice() {
         refreshPermissions()
-        val engine = voiceEngine
-        if (engine == null) {
-            // The background voice service has not bound yet — bind it and say so.
-            bindVoiceService()
-            _uiState.update {
-                it.copy(voiceNotice = "Starting the voice service — tap the mic again in a moment, Sir.")
-            }
-            return
-        }
+        val engine = voiceEngine ?: return
         when (engine.phase.value) {
             VoicePhase.SPEAKING -> engine.interruptAndListen()
             VoicePhase.COMMAND_LISTENING -> engine.stopAllListening()
@@ -531,28 +510,11 @@ class JarvisAgentViewModel(
 
     fun toggleWakeWord(enabled: Boolean) {
         settingsRepo.setWakeWordEnabled(enabled)
-        if (enabled) {
-            if (PermissionHelper.hasMicrophonePermission(appContext)) {
-                JarvisVoiceService.startWakeService(appContext)
-            }
-            bindVoiceService()
-        } else {
-            voiceEngine?.stopWakeWordListener()
-            // Keep the service alive only while a live voice session is running.
-            if (voiceEngine?.isLiveVoiceActive() != true) {
-                JarvisVoiceService.stopVoiceService(appContext)
-            }
-        }
+        if (enabled) voiceEngine?.startWakeWordListener() else voiceEngine?.stopAllListening()
     }
 
     fun setLanguage(language: AppLanguage) = settingsRepo.setLanguage(language)
     fun setWakeWord(word: String) = settingsRepo.setWakeWord(word)
-    fun setAddressName(name: String) = settingsRepo.setAddressName(name)
-    fun setGeminiApiKey(key: String) = settingsRepo.setGeminiApiKey(key)
-    fun setOpenAiApiKey(key: String) = settingsRepo.setOpenAiApiKey(key)
-    fun setAnthropicApiKey(key: String) = settingsRepo.setAnthropicApiKey(key)
-    fun setAppLockEnabled(enabled: Boolean) = settingsRepo.setAppLockEnabled(enabled)
-    fun setAppLockPin(pin: String) = settingsRepo.setAppLockPin(pin)
     fun setLiveVoiceChatEnabled(enabled: Boolean) = settingsRepo.setLiveVoiceChatEnabled(enabled)
     fun setVoiceReplyEnabled(enabled: Boolean) {
         settingsRepo.setVoiceReplyEnabled(enabled)
@@ -571,593 +533,28 @@ class JarvisAgentViewModel(
         taskManager.offlineIsolationEnabled = enabled
         if (!enabled) taskManager.triggerPendingFlush()
     }
+    fun setAvatarStyle(style: AvatarStyle) = settingsRepo.setAvatarStyle(style)
+    fun setRobotHeadShape(shape: RobotHeadShape) = settingsRepo.setRobotHeadShape(shape)
+    fun setAvatarAnimationMode(mode: AvatarAnimationMode) = settingsRepo.setAvatarAnimationMode(mode)
+    fun setAvatarSize(size: AvatarSizeOption) = settingsRepo.setAvatarSize(size)
+    fun setSleepModeEnabled(enabled: Boolean) = settingsRepo.setSleepModeEnabled(enabled)
+    fun setThemeMode(mode: com.example.settings.AppThemeMode) = settingsRepo.setThemeMode(mode)
     fun resetSettings() = settingsRepo.resetToDefaults()
     fun toggleVoiceReply() = setVoiceReplyEnabled(!_uiState.value.settings.voiceReplyEnabled)
 
     fun startNewChat() {
-        voiceEngine?.stopLiveVoiceSession()
+        voiceEngine?.stopSpeakingOnly()
         aiOrchestrator.resetConversationMemory()
-        // B30: a new conversation id — the old conversation stays saved in
-        // history and can be reopened from the chat list.
-        currentConversationId = UUID.randomUUID().toString()
-        sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, currentConversationId).apply()
-        _uiState.update {
-            it.copy(messages = emptyList(), isProcessing = false, currentConversationId = currentConversationId)
-        }
-    }
-
-    // ---- B30: chat persistence (Room, on this phone only) ----
-
-    private fun observeChatHistory() {
-        viewModelScope.launch { chatDao.observeConversations().collect { list -> _uiState.update { it.copy(conversations = list) } } }
-        viewModelScope.launch { reminderDao.observeAllReminders().collect { list -> _uiState.update { it.copy(reminders = list) } } }
-        viewModelScope.launch { memoryStore.memories.collect { list -> _uiState.update { it.copy(savedMemories = list) } } }
-        viewModelScope.launch {
-            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
-        }
-        _uiState.update {
-            it.copy(
-                currentConversationId = currentConversationId,
-                morningBriefingEnabled = sliceBPrefs.getBoolean(KEY_MORNING_BRIEFING, true)
-            )
-        }
-    }
-
-    /** On start, load the latest conversation so the chat survives restarts. */
-    private fun loadLatestConversation() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val latestId = runCatching { chatDao.getLatestConversationId() }.getOrNull()
-            if (!latestId.isNullOrBlank()) {
-                currentConversationId = latestId
-                sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, latestId).apply()
-                loadConversation(latestId)
-            } else {
-                _uiState.update { it.copy(currentConversationId = currentConversationId) }
-            }
-        }
-    }
-
-    fun loadConversation(conversationId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val entities = runCatching { chatDao.getMessagesByConversation(conversationId) }.getOrDefault(emptyList())
-            val messages = entities.map { entity ->
-                AgentMessage(
-                    id = entity.id,
-                    sender = if (entity.sender == MessageSender.USER.name) MessageSender.USER else MessageSender.ASSISTANT,
-                    text = entity.text,
-                    timestampMillis = entity.timestampMillis,
-                    engineRoute = runCatching { AiEngineRoute.valueOf(entity.engineRoute) }.getOrDefault(AiEngineRoute.GEMINI_CONVERSATION),
-                    groundingLinks = ChatMessageJson.decodeLinks(entity.groundingLinksJson),
-                    agentSteps = ChatMessageJson.decodeSteps(entity.agentStepsJson),
-                    isStreaming = false,
-                    isError = entity.isError
-                )
-            }
-            currentConversationId = conversationId
-            sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, conversationId).apply()
-            _uiState.update {
-                it.copy(messages = messages, isProcessing = false, currentConversationId = conversationId)
-            }
-        }
-    }
-
-    fun deleteConversation(conversationId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            chatDao.deleteConversation(conversationId)
-            if (conversationId == currentConversationId) {
-                // Deleting the open chat starts a fresh one; history keeps the rest.
-                currentConversationId = UUID.randomUUID().toString()
-                sliceBPrefs.edit().putString(KEY_CURRENT_CONVERSATION, currentConversationId).apply()
-                _uiState.update {
-                    it.copy(messages = emptyList(), isProcessing = false, currentConversationId = currentConversationId)
-                }
-            }
-        }
-    }
-
-    /** Upsert one message into Room. Streaming updates overwrite the same id. */
-    private fun persistMessage(message: AgentMessage) {
-        val conversationId = currentConversationId
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                chatDao.upsert(
-                    ChatMessageEntity(
-                        id = message.id,
-                        conversationId = conversationId,
-                        sender = message.sender.name,
-                        text = message.text,
-                        timestampMillis = message.timestampMillis,
-                        engineRoute = message.engineRoute.name,
-                        isError = message.isError,
-                        groundingLinksJson = ChatMessageJson.encodeLinks(message.groundingLinks),
-                        agentStepsJson = ChatMessageJson.encodeSteps(message.agentSteps)
-                    )
-                )
-            }
-        }
-    }
-
-    // ---- B20: regenerate / retry / feedback ----
-
-    /** Regenerate: resend the last user message, dropping its old reply. */
-    fun regenerateLastReply() {
-        val messages = _uiState.value.messages
-        val lastUserIndex = messages.indexOfLast { it.sender == MessageSender.USER }
-        if (lastUserIndex < 0) return
-        val lastUserText = messages[lastUserIndex].text
-        val lastUserTime = messages[lastUserIndex].timestampMillis
-        stopGeneration()
-        viewModelScope.launch(Dispatchers.IO) {
-            chatDao.deleteMessagesAfter(currentConversationId, lastUserTime)
-        }
-        _uiState.update { it.copy(messages = it.messages.subList(0, lastUserIndex + 1)) }
-        sendMessage(lastUserText)
-    }
-
-    /** Retry a failed (error) assistant message by resending its user prompt. */
-    fun retryMessage(messageId: String) {
-        val messages = _uiState.value.messages
-        val index = messages.indexOfFirst { it.id == messageId }
-        if (index < 0) return
-        val userIndex = (index downTo 0).firstOrNull { messages[it].sender == MessageSender.USER } ?: return
-        val userText = messages[userIndex].text
-        val userTime = messages[userIndex].timestampMillis
-        stopGeneration()
-        viewModelScope.launch(Dispatchers.IO) {
-            chatDao.deleteMessagesAfter(currentConversationId, userTime)
-        }
-        _uiState.update { it.copy(messages = it.messages.subList(0, userIndex + 1)) }
-        sendMessage(userText)
-    }
-
-    /** Thumbs up / down on an assistant message (kept in this session). */
-    fun setMessageFeedback(messageId: String, liked: Boolean) {
-        _uiState.update { state ->
-            state.copy(messageFeedback = state.messageFeedback + (messageId to liked))
-        }
-    }
-
-    // ---- P1-13: reminders / todos ----
-
-    fun addReminder(text: String, remindAtMillis: Long, isRecurring: Boolean = false): ReminderEntity? {
-        val clean = text.trim()
-        if (clean.isBlank()) return null
-        val entity = ReminderEntity(
-            id = UUID.randomUUID().toString(),
-            text = clean,
-            remindAtMillis = remindAtMillis,
-            isRecurring = isRecurring
-        )
-        viewModelScope.launch(Dispatchers.IO) { reminderDao.upsert(entity) }
-        return entity
-    }
-
-    fun completeReminder(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { reminderDao.setCompleted(id, true) }
-    }
-
-    fun deleteReminder(id: String) {
-        viewModelScope.launch(Dispatchers.IO) { reminderDao.deleteReminderById(id) }
-    }
-
-    /** Reminders due by [upToMillis] — used by the morning briefing. */
-    suspend fun getDueReminders(upToMillis: Long = System.currentTimeMillis()): List<ReminderEntity> =
-        runCatching { reminderDao.getDueReminders(upToMillis) }.getOrDefault(emptyList())
-
-    // ---- P2-17: routines ----
-
-    fun saveRoutine(trigger: String, action: String, hourOfDay: Int, minute: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            routineEngine.saveRoutine(trigger, action, hourOfDay, minute)
-            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
-        }
-    }
-
-    fun setRoutineEnabled(id: String, enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            routineEngine.setRoutineEnabled(id, enabled)
-            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
-        }
-    }
-
-    fun deleteRoutine(id: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            routineEngine.deleteRoutine(id)
-            _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
-        }
-    }
-
-    /** Time-based routines due right now (called by Slice C's worker). */
-    fun checkDueRoutines(): List<String> = routineEngine.checkDue(appContext)
-
-    // ---- P1-15: today's news (existing research route, short summary) ----
-
-    fun refreshTodayNews() {
-        if (!taskManager.canExecuteOnlineNow()) return
-        if (_uiState.value.todayNewsSummary != null) return
-        viewModelScope.launch {
-            val settings = _uiState.value.settings
-            var summary: String? = null
-            runCatching {
-                aiOrchestrator.streamConversation(
-                    prompt = "আজকের প্রধান খবরগুলো সংক্ষেপে জানাও",
-                    settings = settings,
-                    forceResearch = true
-                ).collect { event ->
-                    if (event is StreamChatEvent.Complete) summary = event.fullText
-                }
-            }
-            summary?.takeIf { it.isNotBlank() }?.let { text ->
-                _uiState.update { it.copy(todayNewsSummary = text) }
-            }
-        }
-    }
-
-    // ---- P2-13: scheduled morning briefing hook (Slice C wires the toggle) ----
-
-    /**
-     * Enables/disables the daily morning briefing. Persists the choice and,
-     * when Slice C's [JarvisBackgroundWork] is present, schedules it through
-     * JarvisBackgroundWork.scheduleDaily(context, hour, minute, task).
-     */
-    fun setMorningBriefingEnabled(enabled: Boolean, hour: Int = 8, minute: Int = 0) {
-        sliceBPrefs.edit()
-            .putBoolean(KEY_MORNING_BRIEFING, enabled)
-            .putInt(KEY_MORNING_BRIEFING_HOUR, hour)
-            .putInt(KEY_MORNING_BRIEFING_MINUTE, minute)
-            .apply()
-        _uiState.update { it.copy(morningBriefingEnabled = enabled) }
-        if (enabled) {
-            tryScheduleDailyBackgroundWork(hour, minute, "morning_briefing")
-        }
-    }
-
-    /** Builds the morning briefing text: greeting + due reminders + news. */
-    suspend fun buildMorningBriefingText(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val greeting = when (hour) {
-            in 5..11 -> "Good morning, Sir."
-            in 12..16 -> "Good afternoon, Sir."
-            in 17..20 -> "Good evening, Sir."
-            else -> "Good morning, Sir."
-        }
-        val lines = mutableListOf(greeting)
-        val due = getDueReminders(System.currentTimeMillis() + 12 * 60 * 60 * 1000L)
-        if (due.isNotEmpty()) {
-            lines.add("Reminders for you:")
-            due.forEach { lines.add("• ${it.text}") }
-        } else {
-            lines.add("No reminders due this morning.")
-        }
-        _uiState.value.todayNewsSummary?.takeIf { it.isNotBlank() }?.let { news ->
-            lines.add("Today's headlines in short: ${news.take(400)}")
-        }
-        wellbeingNudgeIfNeeded(batteryPct = -1, hour = hour, sessionMinutes = 0)?.let { lines.add(it) }
-        return lines.joinToString("\n")
-    }
-
-    /** Shows (and speaks, when voice replies are on) the morning briefing now. */
-    fun runMorningBriefingNow() {
-        viewModelScope.launch {
-            val text = buildMorningBriefingText()
-            _uiState.update { it.copy(morningBriefingText = text) }
-            appendAssistantMessage(text, AiEngineRoute.GEMINI_CONVERSATION)
-        }
-    }
-
-    // ---- Background hook (item 16): pending queue -> Slice C worker ----
-
-    /**
-     * When the queue holds pending tasks, ask the background worker to
-     * run them (JarvisBackgroundWork.enqueuePendingTasks, Slice C).
-     * Falls back to the local flush when that worker throws.
-     */
-    fun enqueuePendingTasksInBackground() {
-        runCatching { JarvisBackgroundWork.enqueuePendingTasks(appContext) }
-            .onFailure { taskManager.triggerPendingFlush() }
-    }
-
-    private fun tryScheduleDailyBackgroundWork(hour: Int, minute: Int, task: String): Boolean =
-        runCatching {
-            JarvisBackgroundWork.scheduleDaily(appContext, hour, minute, task)
-            true
-        }.getOrDefault(false)
-
-    // ---- Slice A contract (merged) ----
-    //
-    // The orchestrator (Slice A) now provides isCalendarRequest /
-    // handleCalendarRequest / evaluateCalculation / wellbeingNudgeIfNeeded.
-    // The ViewModel fast-path below delegates to it first and falls back
-    // to the local handling for cases the orchestrator does not cover
-    // (e.g. "আজকের কাজ" reminders summary, Bangla-digit maths).
-
-    /** P1-22 — dedicated calculation tool (no brain round-trip). */
-    fun evaluateCalculation(text: String): String? =
-        aiOrchestrator.evaluateCalculation(text) ?: localEvaluateCalculation(text)
-
-    private fun localEvaluateCalculation(text: String): String? {
-        val normalized = text.trim().lowercase(Locale.getDefault())
-            .replace('০', '0').replace('১', '1').replace('২', '2')
-            .replace('৩', '3').replace('৪', '4').replace('৫', '5')
-            .replace('৬', '6').replace('৭', '7').replace('৮', '8')
-            .replace('৯', '9').replace('×', '*').replace('÷', '/')
-        // "20% of 500" / "৫০০ এর ২০%"
-        Regex("""(\d+(?:\.\d+)?)\s*%\s*of\s+(\d+(?:\.\d+)?)""").find(normalized)?.let { m ->
-            val pct = m.groupValues[1].toDoubleOrNull() ?: return null
-            val base = m.groupValues[2].toDoubleOrNull() ?: return null
-            return "${formatNumber(pct)}% of ${formatNumber(base)} = ${formatNumber(pct * base / 100.0)}"
-        }
-        Regex("""(\d+(?:\.\d+)?)\s*এর\s*(\d+(?:\.\d+)?)\s*%""").find(normalized)?.let { m ->
-            val base = m.groupValues[1].toDoubleOrNull() ?: return null
-            val pct = m.groupValues[2].toDoubleOrNull() ?: return null
-            return "${formatNumber(base)} এর ${formatNumber(pct)}% = ${formatNumber(pct * base / 100.0)}"
-        }
-        val expr = normalized
-            .removePrefix("calculate").removePrefix("calc").removePrefix("হিসাব করো")
-            .removePrefix("হিসাব").removePrefix("কত").removePrefix("what is")
-            .removePrefix("what's").trim()
-        if (!Regex("""^[0-9+\-*/%().\s]+$""").matches(expr)) return null
-        if (!expr.any { it in "+-*/%" }) return null
-        if (expr.count { it.isDigit() } < 2) return null
-        val value = runCatching { evalArithmetic(expr) }.getOrNull() ?: return null
-        if (!value.isFinite()) return null
-        return "$expr = ${formatNumber(value)}"
-    }
-
-    private fun formatNumber(value: Double): String =
-        if (value == value.toLong().toDouble()) value.toLong().toString() else "%.2f".format(value)
-
-    /** Tiny shunting-yard evaluator for + - * / % and parentheses. */
-    private fun evalArithmetic(expr: String): Double {
-        val tokens = Regex("""\d+(?:\.\d+)?|[+\-*/%()]""").findAll(expr.replace(" ", "")).map { it.value }.toList()
-        val values = ArrayDeque<Double>()
-        val ops = ArrayDeque<Char>()
-        fun precedence(op: Char): Int = when (op) {
-            '+', '-' -> 1
-            '*', '/', '%' -> 2
-            else -> 0
-        }
-        fun applyOp() {
-            val op = ops.removeLast()
-            val b = values.removeLast()
-            val a = values.removeLast()
-            values.addLast(
-                when (op) {
-                    '+' -> a + b
-                    '-' -> a - b
-                    '*' -> a * b
-                    '/' -> a / b
-                    '%' -> a % b
-                    else -> throw IllegalArgumentException("bad op $op")
-                }
-            )
-        }
-        var i = 0
-        while (i < tokens.size) {
-            val token = tokens[i]
-            when {
-                token[0].isDigit() -> values.addLast(token.toDouble())
-                token == "(" -> ops.addLast('(')
-                token == ")" -> {
-                    while (ops.isNotEmpty() && ops.last() != '(') applyOp()
-                    if (ops.isEmpty()) throw IllegalArgumentException("mismatched paren")
-                    ops.removeLast()
-                }
-                token.length == 1 && token[0] in "+-*/%" -> {
-                    // Leading minus = negative number.
-                    if (token == "-" && (i == 0 || tokens[i - 1] in listOf("(", "+", "-", "*", "/", "%"))) {
-                        val next = tokens.getOrNull(i + 1) ?: throw IllegalArgumentException("dangling minus")
-                        values.addLast(-next.toDouble())
-                        i += 2
-                        continue
-                    }
-                    while (ops.isNotEmpty() && ops.last() != '(' && precedence(ops.last()) >= precedence(token[0])) applyOp()
-                    ops.addLast(token[0])
-                }
-                else -> throw IllegalArgumentException("bad token $token")
-            }
-            i++
-        }
-        while (ops.isNotEmpty()) {
-            if (ops.last() == '(') throw IllegalArgumentException("mismatched paren")
-            applyOp()
-        }
-        if (values.size != 1) throw IllegalArgumentException("bad expression")
-        return values.last()
-    }
-
-    /** P1-20 — wellbeing nudge. Null means nothing to say. Battery -1 = unknown. */
-    fun wellbeingNudgeIfNeeded(batteryPct: Int, hour: Int, sessionMinutes: Long): String? =
-        aiOrchestrator.wellbeingNudgeIfNeeded(batteryPct, hour, sessionMinutes)
-
-    private fun isGreeting(text: String): Boolean {
-        val t = text.trim().lowercase(Locale.getDefault())
-        return t in setOf(
-            "hi", "hello", "hey", "hey jarvis", "hello jarvis", "hi jarvis",
-            "সালাম", "আসসালামু আলাইকুম", "আসসালামু", "হাই", "হ্যালো",
-            "good morning", "good afternoon", "good evening",
-            "শুভ সকাল", "শুভ বিকাল", "শুভ সন্ধ্যা", "শুভ রাত্রি"
-        )
-    }
-
-    /** P1-20 — greetings are answered directly, with the time-of-day greeting. */
-    private fun greetingReply(text: String): String? {
-        if (!isGreeting(text)) return null
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val bangla = text.any { it.code in 0x0980..0x09FF }
-        val greeting = when (hour) {
-            in 5..11 -> if (bangla) "শুভ সকাল" else "Good morning"
-            in 12..16 -> if (bangla) "শুভ দুপুর" else "Good afternoon"
-            in 17..20 -> if (bangla) "শুভ সন্ধ্যা" else "Good evening"
-            else -> if (bangla) "শুভ রাত্রি" else "Good evening"
-        }
-        val base = if (bangla) "$greeting, Sir। কী করতে পারি?" else "$greeting, Sir. How can I help?"
-        val sessionMinutes = if (sessionStartMillis == 0L) 0L else (System.currentTimeMillis() - sessionStartMillis) / 60_000L
-        val nudge = wellbeingNudgeIfNeeded(batteryPct = -1, hour = hour, sessionMinutes = sessionMinutes)
-        return if (nudge != null) "$base\n$nudge" else base
-    }
-
-    /** Calendar request — orchestrator (real calendar) or today's reminders + pending queue tasks. */
-    fun isCalendarRequest(text: String): Boolean {
-        if (aiOrchestrator.isCalendarRequest(text)) return true
-        val t = text.lowercase(Locale.getDefault())
-        return listOf(
-            "calendar", "ক্যালেন্ডার", "আজকের কাজ", "আজ কী কী আছে", "আজকের সূচি",
-            "today's schedule", "what's on today", "what is on today",
-            "আমার আজকের কাজ", "আজ কি কি আছে"
-        ).any { t.contains(it) }
-    }
-
-    fun handleCalendarRequest(context: Context, text: String): String {
-        if (aiOrchestrator.isCalendarRequest(text)) {
-            return aiOrchestrator.handleCalendarRequest(context, text)
-        }
-        val today = _uiState.value.reminders.filter { !it.isCompleted }
-        val pending = _uiState.value.tasks.filter {
-            it.status == TaskStatus.PENDING_NETWORK || it.status == TaskStatus.RUNNING
-        }
-        if (today.isEmpty() && pending.isEmpty()) {
-            return "Nothing scheduled for today, Sir — your calendar is clear."
-        }
-        val lines = mutableListOf("Today, Sir:")
-        today.forEach { lines.add("• ${it.text}") }
-        pending.forEach { lines.add("• Queued task: ${it.prompt}") }
-        return lines.joinToString("\n")
-    }
-
-    // ---- P1-13: reminder intent parsing ----
-
-    private data class ParsedReminder(val text: String, val remindAtMillis: Long)
-
-    private fun parseReminderRequest(prompt: String): ParsedReminder? {
-        val lower = prompt.lowercase(Locale.getDefault())
-        val trigger = listOf("মনে করিয়ে দিও", "মনে করিয়ে দাও", "মনে করিয়ে দিবে", "remind me to", "remind me", "set a reminder")
-            .firstOrNull { lower.contains(it) } ?: return null
-        fun at(hour: Int, minute: Int, addDays: Int = 0): Long {
-            val cal = Calendar.getInstance()
-            if (addDays > 0) cal.add(Calendar.DAY_OF_YEAR, addDays)
-            cal.set(Calendar.HOUR_OF_DAY, hour)
-            cal.set(Calendar.MINUTE, minute)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_YEAR, 1)
-            return cal.timeInMillis
-        }
-        val minutesMatch = Regex("""(\d+)\s*(মিনিট|minute)""").find(lower)
-        val hoursMatch = Regex("""(\d+)\s*(ঘণ্টা|hour)""").find(lower)
-        val remindAt = when {
-            lower.contains("কাল সকালে") || lower.contains("tomorrow morning") -> at(8, 0, addDays = 1)
-            lower.contains("কাল") || lower.contains("tomorrow") -> at(9, 0, addDays = 1)
-            lower.contains("আগামীকাল সকালে") -> at(8, 0, addDays = 1)
-            lower.contains("আজ সন্ধ্যায়") || lower.contains("আজ সন্ধ্যা") || lower.contains("tonight") -> at(19, 0)
-            lower.contains("আজ রাতে") -> at(21, 0)
-            lower.contains("সকালে") || lower.contains("in the morning") -> at(8, 0)
-            lower.contains("দুপুরে") || lower.contains("at noon") -> at(13, 0)
-            lower.contains("বিকেলে") || lower.contains("in the afternoon") -> at(17, 0)
-            minutesMatch != null -> System.currentTimeMillis() + (minutesMatch.groupValues[1].toLongOrNull() ?: 0L) * 60_000L
-            hoursMatch != null -> System.currentTimeMillis() + (hoursMatch.groupValues[1].toLongOrNull() ?: 0L) * 3_600_000L
-            else -> at(8, 0, addDays = 1)
-        }
-        var task = prompt
-        // Strip the trigger phrase and the time phrase, keeping the actual task.
-        val triggerIndex = lower.indexOf(trigger)
-        task = if (triggerIndex >= 0) {
-            val before = prompt.substring(0, triggerIndex).trim()
-            val after = prompt.substring(triggerIndex + trigger.length).trim()
-            (if (before.isNotBlank()) before else after)
-        } else prompt
-        listOf(
-            "কাল সকালে", "tomorrow morning", "আগামীকাল সকালে", "কাল", "tomorrow",
-            "আজ সন্ধ্যায়", "আজ সন্ধ্যা", "tonight", "আজ রাতে", "সকালে",
-            "in the morning", "দুপুরে", "at noon", "বিকেলে", "in the afternoon"
-        ).forEach { phrase ->
-            task = task.replace(phrase, "", ignoreCase = true)
-        }
-        task = task.replace(Regex("""\d+\s*(মিনিট|minute|ঘণ্টা|hour)s?\s*(পর|later)?"""), "")
-            .replace("পর", "").trim().trimStart(':', ',', '—', '-').trim()
-        if (task.isBlank()) task = "মনে করিয়ে দেওয়া"
-        return ParsedReminder(task, remindAt)
-    }
-
-    private fun isRememberRequest(prompt: String): Boolean {
-        val lower = prompt.lowercase(Locale.getDefault())
-        return lower.contains("মনে রেখো") || lower.contains("মনে রাখো") ||
-            lower.contains("remember that") || lower.startsWith("remember ")
-    }
-
-    /**
-     * M31 — spoken rules. "When I say X, do Y" / "every time I say X, do Y"
-     * becomes a standing rule (fed to the brain on every prompt).
-     * "Every day at HH:mm, do Y" becomes a time routine.
-     */
-    private sealed class SpokenRule {
-        data class Standing(val text: String) : SpokenRule()
-        data class Daily(val trigger: String, val action: String, val hour: Int, val minute: Int) : SpokenRule()
-    }
-
-    private fun parseSpokenRule(prompt: String): SpokenRule? {
-        val lower = prompt.lowercase(Locale.getDefault())
-        val dailyMatch = Regex(
-            """every day at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*,?\s*(?:do|then|give|tell|send|open|play|remind)?\s*(.+)"""
-        ).find(lower)
-        if (dailyMatch != null) {
-            var hour = dailyMatch.groupValues[1].toIntOrNull() ?: return null
-            val minute = dailyMatch.groupValues[2].toIntOrNull() ?: 0
-            val amPm = dailyMatch.groupValues[3]
-            if (amPm == "pm" && hour < 12) hour += 12
-            if (amPm == "am" && hour == 12) hour = 0
-            if (hour !in 0..23 || minute !in 0..59) return null
-            val action = dailyMatch.groupValues[4].trim()
-            if (action.isBlank()) return null
-            return SpokenRule.Daily("every day at $hour:${"%02d".format(minute)}", action, hour, minute)
-        }
-        val whenMatch = Regex(
-            """(?:when i say|every time i say|whenever i say)\s+["']?(.+?)["']?\s*,?\s*(?:do|then|give|tell|send|open|play|remind)\s+(.+)"""
-        ).find(lower)
-        if (whenMatch != null) {
-            val trigger = whenMatch.groupValues[1].trim()
-            val action = whenMatch.groupValues[2].trim()
-            if (trigger.isBlank() || action.isBlank()) return null
-            return SpokenRule.Standing("When I say \"$trigger\", $action.")
-        }
-        return null
-    }
-
-    private fun extractMemoryFact(prompt: String): String {
-        var fact = prompt.trim()
-        listOf("মনে রেখো", "মনে রাখো", "remember that", "remember").forEach { phrase ->
-            val idx = fact.lowercase(Locale.getDefault()).indexOf(phrase)
-            if (idx >= 0) fact = (fact.substring(0, idx) + fact.substring(idx + phrase.length)).trim()
-        }
-        return fact.trimStart(':', ',', '—', '-').trim()
+        _uiState.update { it.copy(messages = emptyList(), isProcessing = false) }
     }
 
     fun speak(text: String) {
         voiceEngine?.speak(text, _uiState.value.settings)
     }
 
-    /** Stops a generating answer (used by the stop button). */
-    fun stopGeneration() {
-        sendJob?.cancel()
-        sendJob = null
-        voiceEngine?.stopSpeakingOnly()
-        _uiState.update { state ->
-            state.copy(
-                isProcessing = false,
-                messages = state.messages.map { if (it.isStreaming) it.copy(isStreaming = false) else it }
-            )
-        }
-    }
-
-    /** Speak a reply out loud when voice replies are on, or during a live voice chat. */
-    private fun shouldSpeakReply(): Boolean =
-        _uiState.value.settings.voiceReplyEnabled || (voiceEngine?.isLiveVoiceActive() == true)
-
     fun sendMessage(rawInput: String, attachedImage: Bitmap? = null) {
         val prompt = rawInput.trim()
         if (prompt.isEmpty() && attachedImage == null) return
-        // Ignore rapid double-sends while a reply is still streaming.
-        if (sendJob?.isActive == true) return
 
         val displayPrompt = prompt.ifEmpty { "Analyze this image cleanly, Sir." }
         val userMsg = AgentMessage(
@@ -1165,11 +562,9 @@ class JarvisAgentViewModel(
             text = displayPrompt,
             attachedBitmap = attachedImage
         )
-        if (sessionStartMillis == 0L) sessionStartMillis = System.currentTimeMillis()
         _uiState.update { it.copy(messages = it.messages + userMsg, isProcessing = true) }
-        persistMessage(userMsg)
 
-        sendJob = viewModelScope.launch {
+        viewModelScope.launch {
             val settings = _uiState.value.settings
             if (attachedImage != null) {
                 if (!taskManager.canExecuteOnlineNow()) {
@@ -1186,7 +581,7 @@ class JarvisAgentViewModel(
                     appendAssistantMessage(analysis, AiEngineRoute.GEMINI_VISION)
                 }.onFailure { err ->
                     appendAssistantMessage(
-                        text = friendlyMediaError(),
+                        text = err.localizedMessage ?: "Vision analysis failed.",
                         route = AiEngineRoute.GEMINI_VISION,
                         isError = true
                     )
@@ -1194,122 +589,8 @@ class JarvisAgentViewModel(
                 return@launch
             }
 
-            // 0a. Greetings are answered directly (P1-20), never routed to the brain.
-            greetingReply(prompt)?.let { greeting ->
-                appendAssistantMessage(greeting, AiEngineRoute.LOCAL_OFFLINE_NLP)
-                return@launch
-            }
-
-            // 0b. P2-6 — "মনে রেখো..." saves a long-term memory (phone only).
-            if (isRememberRequest(prompt)) {
-                val fact = extractMemoryFact(prompt)
-                val saved = memoryStore.remember(fact)
-                appendAssistantMessage(
-                    text = if (saved != null) "Noted, Sir — I will remember: \"$fact\"." else "Sorry, Sir — there was nothing clear to remember in that.",
-                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                )
-                return@launch
-            }
-
-            // 0c. P1-13 — "আমাকে কাল সকালে মনে করিয়ে দিও" saves a reminder.
-            parseReminderRequest(prompt)?.let { parsed ->
-                addReminder(parsed.text, parsed.remindAtMillis)
-                val whenText = SimpleDateFormat("EEEE, h:mm a", Locale.getDefault())
-                    .format(Date(parsed.remindAtMillis))
-                appendAssistantMessage(
-                    text = "Done, Sir — I will remind you about \"${parsed.text}\" on $whenText.",
-                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                )
-                return@launch
-            }
-
-            // 0d. P1-22 — calculations are answered by the local tool, not the brain.
-            evaluateCalculation(prompt)?.let { answer ->
-                appendAssistantMessage(answer, AiEngineRoute.LOCAL_OFFLINE_NLP)
-                return@launch
-            }
-
-            // 0e. Calendar requests — today's reminders + queued tasks.
-            if (isCalendarRequest(prompt)) {
-                appendAssistantMessage(
-                    handleCalendarRequest(appContext, prompt),
-                    AiEngineRoute.LOCAL_OFFLINE_NLP
-                )
-                return@launch
-            }
-
-            // 0f-a. M22 — "go to sleep" / "wake up" sleep mode.
-            val lowerPrompt = prompt.lowercase(Locale.getDefault())
-            if (lowerPrompt.contains("go to sleep")) {
-                appContext.getSharedPreferences("jarvis_sleep_mode", Context.MODE_PRIVATE)
-                    .edit().putBoolean("enabled", true).apply()
-                appendAssistantMessage(
-                    text = "Sleeping, Sir — say the wake word when you need me.",
-                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                )
-                return@launch
-            }
-            if (lowerPrompt == "wake up" || lowerPrompt.startsWith("wake up ")) {
-                appContext.getSharedPreferences("jarvis_sleep_mode", Context.MODE_PRIVATE)
-                    .edit().putBoolean("enabled", false).apply()
-                appendAssistantMessage(
-                    text = "Awake, Sir. How can I help?",
-                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                )
-                return@launch
-            }
-
-            // 0f-b. M28 — write-actions safety gate: destructive device
-            // actions are refused while write actions are off.
-            val destructiveVerbs = listOf("delete", "uninstall", "wipe", "transfer money", "send money", "pay ")
-            if (!JarvisSafetyGate.isWriteAllowed(appContext) &&
-                destructiveVerbs.any { lowerPrompt.contains(it) }
-            ) {
-                appendAssistantMessage(
-                    text = "Write actions are off, Sir — enable them in Jarvis Lab → System → Safety → Allow write actions, and I will do it.",
-                    route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                )
-                return@launch
-            }
-
-            // 0f-c. M31 — spoken rules: "when I say X, do Y" becomes a
-            // standing rule; "every day at HH:mm, do Y" becomes a routine.
-            parseSpokenRule(prompt)?.let { rule ->
-                when (rule) {
-                    is SpokenRule.Standing -> {
-                        val existing = _uiState.value.settings.standingRules
-                        val combined = if (existing.isBlank()) rule.text else "$existing\n${rule.text}"
-                        settingsRepo.setStandingRules(combined)
-                        appendAssistantMessage(
-                            text = "Understood, Sir — from now on: ${rule.text}",
-                            route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                        )
-                    }
-                    is SpokenRule.Daily -> {
-                        routineEngine.saveRoutine(rule.trigger, rule.action, rule.hour, rule.minute)
-                        _uiState.update { it.copy(routines = routineEngine.listRoutines()) }
-                        appendAssistantMessage(
-                            text = "Done, Sir — every day at ${rule.hour}:${"%02d".format(rule.minute)} I will: ${rule.action}",
-                            route = AiEngineRoute.LOCAL_OFFLINE_NLP
-                        )
-                    }
-                }
-                return@launch
-            }
-
-            // 0f. P2-6 — relevant saved memories go to the brain as context
-            // (only memories the user asked to be remembered).
-            val relevantMemories = memoryStore.findRelevant(prompt)
-            val brainPrompt = if (relevantMemories.isNotEmpty()) {
-                "Things to remember about the user (only what he asked me to remember):\n" +
-                    relevantMemories.joinToString("\n") { "- ${it.fact}" } +
-                    "\n\nUser message: $prompt"
-            } else {
-                prompt
-            }
-
             // 1. Try deterministic multi-step compound offline actions first
-            val compoundAction = runCatching { offlineEngine.tryCompoundLocalAction(prompt, settings) }.getOrNull()
+            val compoundAction = offlineEngine.tryCompoundLocalAction(prompt, settings)
             if (compoundAction != null) {
                 val (steps, res) = compoundAction
                 appendAssistantMessage(
@@ -1323,7 +604,7 @@ class JarvisAgentViewModel(
 
             // 2. Try single deterministic offline action (only if not a multi-clause compound goal)
             if (!offlineEngine.isCompoundGoalPrompt(prompt)) {
-                val localAction = runCatching { offlineEngine.tryLocalAction(prompt, settings) }.getOrNull()
+                val localAction = offlineEngine.tryLocalAction(prompt, settings)
                 if (localAction != null) {
                     appendAssistantMessage(
                         text = localAction.responseText,
@@ -1336,7 +617,7 @@ class JarvisAgentViewModel(
             }
 
             // 3. Multi-AI Orchestrator & Autonomous Agent Routing
-            val route = runCatching { aiOrchestrator.selectRoute(prompt, hasImage = false) }.getOrElse { AiEngineRoute.GEMINI_RESEARCH }
+            val route = aiOrchestrator.selectRoute(prompt, hasImage = false)
             _uiState.update { it.copy(activeEngineRoute = route) }
 
             if (!taskManager.canExecuteOnlineNow()) {
@@ -1406,9 +687,10 @@ class JarvisAgentViewModel(
                             shortcut = AgentActionShortcut("Open Video Studio", AgentRoute.STUDIO)
                         )
                     }.onFailure { err ->
-                        _uiState.update { it.copy(videoGenState = VideoGenUiState.Error(friendlyMediaError())) }
+                        val msg = err.localizedMessage ?: "AI video synthesis failed."
+                        _uiState.update { it.copy(videoGenState = VideoGenUiState.Error(msg)) }
                         appendAssistantMessage(
-                            text = friendlyMediaError(),
+                            text = "Video generation failed: $msg",
                             route = AiEngineRoute.GEMINI_VIDEO_STUDIO,
                             isError = true
                         )
@@ -1452,9 +734,10 @@ class JarvisAgentViewModel(
                             shortcut = AgentActionShortcut("Open Audio Studio", AgentRoute.STUDIO)
                         )
                     }.onFailure { err ->
-                        _uiState.update { it.copy(audioGenState = AudioGenUiState.Error(friendlyMediaError())) }
+                        val msg = err.localizedMessage ?: "AI audio generation failed."
+                        _uiState.update { it.copy(audioGenState = AudioGenUiState.Error(msg)) }
                         appendAssistantMessage(
-                            text = friendlyMediaError(),
+                            text = "Audio generation failed: $msg",
                             route = AiEngineRoute.GEMINI_AUDIO_STUDIO,
                             isError = true
                         )
@@ -1483,7 +766,7 @@ class JarvisAgentViewModel(
                         )
                     }.onFailure { err ->
                         appendAssistantMessage(
-                            text = friendlyMediaError(),
+                            text = "Image generation failed: ${err.localizedMessage ?: "Unknown error"}",
                             route = AiEngineRoute.NANO_BANANA_IMAGE,
                             isError = true
                         )
@@ -1507,7 +790,7 @@ class JarvisAgentViewModel(
                         )
                     }.onFailure { err ->
                         appendAssistantMessage(
-                            text = friendlyMediaError(),
+                            text = "Website build failed: ${err.localizedMessage ?: "Unknown error"}",
                             route = AiEngineRoute.WEB_ARCHITECT,
                             isError = true
                         )
@@ -1518,7 +801,7 @@ class JarvisAgentViewModel(
                     val needsAgentPlan = aiOrchestrator.looksLikeDeviceOrAgentGoal(prompt)
                     if (!needsAgentPlan) {
                         streamGeminiReply(
-                            prompt = brainPrompt,
+                            prompt = prompt,
                             settings = settings
                         )
                     } else {
@@ -1545,13 +828,11 @@ class JarvisAgentViewModel(
                                         }
                                     )
                                 }
-                                val (stepResult, stepShortcut) = runCatching {
-                                    offlineEngine.executeAgentTool(
-                                        toolName = step.toolName,
-                                        argument = step.argument,
-                                        settings = settings
-                                    )
-                                }.getOrElse { "Step failed: ${step.toolName}" to null }
+                                val (stepResult, stepShortcut) = offlineEngine.executeAgentTool(
+                                    toolName = step.toolName,
+                                    argument = step.argument,
+                                    settings = settings
+                                )
                                 executedSteps.add("${step.toolName}: ${stepResult.lineSequence().firstOrNull().orEmpty().take(95)}")
                                 if (primaryShortcut == null && stepShortcut != null) {
                                     primaryShortcut = stepShortcut
@@ -1559,7 +840,7 @@ class JarvisAgentViewModel(
                             }
                         }
                         streamGeminiReply(
-                            prompt = brainPrompt,
+                            prompt = prompt,
                             settings = settings,
                             existingBubbleId = streamMsgId,
                             executedToolContext = executedSteps,
@@ -1609,8 +890,7 @@ class JarvisAgentViewModel(
             }
         }
 
-        try {
-            aiOrchestrator.streamConversation(prompt, settings, executedToolContext).collect { event ->
+        aiOrchestrator.streamConversation(prompt, settings, executedToolContext).collect { event ->
             when (event) {
                 is StreamChatEvent.Chunk -> {
                     _uiState.update { state ->
@@ -1628,8 +908,6 @@ class JarvisAgentViewModel(
                             }
                         )
                     }
-                    // B30: streaming updates overwrite the same id in Room.
-                    _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
                 }
                 is StreamChatEvent.Complete -> {
                     _uiState.update { state ->
@@ -1648,8 +926,8 @@ class JarvisAgentViewModel(
                             }
                         )
                     }
-                    _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
-                    if (shouldSpeakReply()) {
+                    triggerHappyPulse()
+                    if (_uiState.value.settings.voiceReplyEnabled) {
                         voiceEngine?.speak(event.fullText, _uiState.value.settings)
                     }
                 }
@@ -1669,38 +947,10 @@ class JarvisAgentViewModel(
                             }
                         )
                     }
-                    _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
                 }
             }
         }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            _uiState.update { state ->
-                state.copy(
-                    isProcessing = false,
-                    messages = state.messages.map {
-                        if (it.id == streamMsgId) {
-                            it.copy(
-                                text = "Sorry, Sir \u2014 something went wrong while answering. Please try again.",
-                                engineRoute = AiEngineRoute.GEMINI_CONVERSATION,
-                                isStreaming = false,
-                                isError = true
-                            )
-                        } else it
-                    }
-                )
-            }
-            _uiState.value.messages.firstOrNull { it.id == streamMsgId }?.let { persistMessage(it) }
-        }
     }
-
-    /**
-     * B25 — media-generation failures never show raw technical text.
-     * Friendly message + a pointer to Settings → Multi-AI keys.
-     */
-    private fun friendlyMediaError(): String =
-        "Sorry, Sir — that could not be completed just now. Please check your API key in Settings → Multi-AI keys and try again."
 
     private fun appendAssistantMessage(
         text: String,
@@ -1728,9 +978,11 @@ class JarvisAgentViewModel(
             isError = isError
         )
         _uiState.update { it.copy(messages = it.messages + msg, isProcessing = false) }
-        persistMessage(msg)
-        if (!isError && shouldSpeakReply()) {
-            voiceEngine?.speak(text, _uiState.value.settings)
+        if (!isError) {
+            triggerHappyPulse()
+            if (_uiState.value.settings.voiceReplyEnabled) {
+                voiceEngine?.speak(text, _uiState.value.settings)
+            }
         }
     }
 
@@ -1806,7 +1058,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(mediaGenState = MediaGenUiState.Error(friendlyMediaError()))
+                    it.copy(mediaGenState = MediaGenUiState.Error(err.localizedMessage ?: "Image generation failed."))
                 }
             }
         }
@@ -1855,7 +1107,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(audioGenState = AudioGenUiState.Error(friendlyMediaError()))
+                    it.copy(audioGenState = AudioGenUiState.Error(err.localizedMessage ?: "Audio generation failed."))
                 }
             }
         }
@@ -1908,7 +1160,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(videoGenState = VideoGenUiState.Error(friendlyMediaError()))
+                    it.copy(videoGenState = VideoGenUiState.Error(err.localizedMessage ?: "Video generation failed."))
                 }
             }
         }
@@ -1936,7 +1188,7 @@ class JarvisAgentViewModel(
                 )
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(webBuildState = WebBuildUiState.Error(friendlyMediaError()))
+                    it.copy(webBuildState = WebBuildUiState.Error(err.localizedMessage ?: "Website build failed."))
                 }
             }
         }
@@ -1950,7 +1202,7 @@ class JarvisAgentViewModel(
                 state.copy(
                     visionState = res.fold(
                         onSuccess = { text -> VisionScanUiState.Success(bitmap, text) },
-                        onFailure = { err -> VisionScanUiState.Error(friendlyMediaError()) }
+                        onFailure = { err -> VisionScanUiState.Error(err.localizedMessage ?: "Vision analysis failed.") }
                     )
                 )
             }
@@ -2108,16 +1360,358 @@ class JarvisAgentViewModel(
     fun clearCompletedTasks() { viewModelScope.launch { taskManager.clearCompleted() } }
     fun dismissVoiceNotice() { _uiState.update { it.copy(voiceNotice = null) } }
 
-    override fun onCleared() {
-        // The engine belongs to the foreground service now — just unbind.
-        // The service keeps listening in the background when wake word is on.
-        runCatching {
-            if (voiceServiceBound) appContext.unbindService(voiceConnection)
+    // License Hard Gate, Key Recovery & Admin Console Actions
+    fun activateLicenseWithKey(rawKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val profile = cloudSyncRepo.fetchUserProfile().getOrNull()
+            val cloudTier = profile?.licenseTier?.let { JarvisLicenseTier.fromRaw(it) }
+            val result = licenseManager.activateWithSixCharKey(
+                rawKey = rawKey,
+                uid = currentUserId,
+                email = userEmail,
+                displayName = userDisplayName,
+                cloudKeyHash = profile?.licenseKeyHash?.takeIf { it.isNotBlank() },
+                cloudTier = cloudTier
+            )
+            result.onSuccess { snap ->
+                triggerHappyPulse()
+                val s = settingsRepo.settings.value
+                cloudSyncRepo.syncLicenseAndPersona(s.addressName, s.wakeWord, snap.tier, snap.keyHash, s.butlerHumorLevel.toDouble())
+                val fam = cloudSyncRepo.fetchFamilyIdentities()
+                fam.forEach { localDb.familyIdentityDao().upsert(it) }
+                val mem = cloudSyncRepo.fetchMemories()
+                mem.forEach { localDb.memoryDao().upsert(it) }
+            }
         }
-        voiceServiceBound = false
-        voiceService = null
+    }
+
+    fun activateFreeNormalLicense() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val snap = licenseManager.activateFreeNormal(currentUserId, userEmail, userDisplayName)
+            triggerHappyPulse()
+            val s = settingsRepo.settings.value
+            cloudSyncRepo.syncLicenseAndPersona(s.addressName, s.wakeWord, snap.tier, snap.keyHash, s.butlerHumorLevel.toDouble())
+        }
+    }
+
+    fun claimOwnerAdminLicense(deviceUnlockedConfirmed: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = licenseManager.claimOwnerAdminLicense(
+                uid = currentUserId,
+                email = userEmail,
+                displayName = userDisplayName,
+                deviceUnlockedConfirmed = deviceUnlockedConfirmed
+            )
+            res.onSuccess { snap ->
+                triggerHappyPulse()
+                val s = settingsRepo.settings.value
+                cloudSyncRepo.syncLicenseAndPersona(s.addressName, s.wakeWord, snap.tier, snap.keyHash, s.butlerHumorLevel.toDouble())
+            }
+        }
+    }
+
+    fun dismissIssuedKeyBanner() = licenseManager.dismissIssuedKeyBanner()
+
+    fun reopenLicenseGate() = licenseManager.lockSessionForSwitch()
+
+    fun isOwnerAccount(): Boolean = licenseManager.isOwnerEmail(userEmail)
+
+    fun updateManagedUserTier(userId: String, tier: JarvisLicenseTier) {
+        licenseManager.updateUserTier(userId, tier)
+        val user = licenseManager.state.value.managedUsers.firstOrNull { it.id == userId } ?: return
+        viewModelScope.launch(Dispatchers.IO) { cloudSyncRepo.syncManagedLicense(user) }
+    }
+
+    fun issueManagedUserKey(userId: String, displayName: String, email: String, tier: JarvisLicenseTier): String {
+        val plain = licenseManager.issueKeyForDirectoryUser(userId, displayName, email, tier)
+        val user = licenseManager.state.value.managedUsers.firstOrNull { it.id == userId || it.email.equals(email, true) }
+        if (user != null) {
+            viewModelScope.launch(Dispatchers.IO) { cloudSyncRepo.syncManagedLicense(user) }
+        }
+        return plain
+    }
+
+    fun toggleAdminSkill(skillKey: String, enabled: Boolean) = licenseManager.toggleAdminSkill(skillKey, enabled)
+
+    // Family & Known Contacts Identity Guard Actions
+    fun toggleAlarmGuardArmed(armed: Boolean) {
+        settingsRepo.setAlarmGuardArmed(armed)
+        if (!armed) FamilyFaceGuardEngine.stopSecurityAlarmTone()
+    }
+
+    fun enrollFamilyMember(
+        photo: Bitmap,
+        fullName: String,
+        age: Int,
+        relationship: String,
+        callAs: String
+    ) {
+        if (fullName.isBlank() || relationship.isBlank() || callAs.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val id = UUID.randomUUID().toString()
+            val photoPath = FamilyFaceGuardEngine.saveEnrolledPhoto(appContext, photo, id)
+            val embedding = FamilyFaceGuardEngine.extractFaceEmbeddingCsv(photo)
+            val entity = FamilyIdentityEntity(
+                id = id,
+                photoPath = photoPath,
+                fullName = fullName.trim(),
+                age = age.coerceIn(1, 130),
+                relationship = relationship.trim(),
+                callAs = callAs.trim(),
+                embeddingCsv = embedding
+            )
+            localDb.familyIdentityDao().upsert(entity)
+            cloudSyncRepo.upsertFamilyIdentity(entity)
+            _uiState.update { it.copy(voiceNotice = "Enrolled ${entity.callAs} (${entity.relationship}) in Family Guard.") }
+        }
+    }
+
+    fun deleteFamilyMember(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            localDb.familyIdentityDao().deleteById(id)
+            cloudSyncRepo.deleteFamilyIdentity(id)
+        }
+    }
+
+    fun evaluateFamilyFaceFrame(bitmap: Bitmap) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val enrolled = localDb.familyIdentityDao().getAllOnce()
+            val armed = settingsRepo.settings.value.alarmGuardArmed
+            val outcome = FamilyFaceGuardEngine.evaluateLiveFrame(bitmap, enrolled, armed)
+            _uiState.update { it.copy(lastFaceScanOutcome = outcome) }
+            when (outcome) {
+                is FaceScanOutcome.Matched -> {
+                    FamilyFaceGuardEngine.stopSecurityAlarmTone()
+                    val greet = "Welcome home, ${outcome.identity.callAs}! Verified ${outcome.identity.relationship}."
+                    voiceEngine?.speakSystemCue(greet)
+                }
+                is FaceScanOutcome.UnknownIntruder -> {
+                    if (outcome.alarmTriggered) {
+                        FamilyFaceGuardEngine.triggerSecurityAlarmTone()
+                        voiceEngine?.speakSystemCue("Security alert! Unrecognized individual detected.")
+                        wearableHubManager.sendSecurityAlertPingToWatch(outcome.reason)
+                        JarvisGuardCoordinator.recordAlert(
+                            context = appContext,
+                            sourceType = "FAMILY_FACE_GUARD",
+                            senderOrNumber = "Camera Identity Guard",
+                            summary = outcome.reason,
+                            riskLevel = ThreatLevel.HIGH_RISK
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun silenceFamilyAlarm() {
+        FamilyFaceGuardEngine.stopSecurityAlarmTone()
+        _uiState.update { it.copy(lastFaceScanOutcome = null) }
+    }
+
+    // Smart Product & Health Safety Scanner
+    fun scanProductAndHealth(bitmap: Bitmap, focusPrompt: String = "") {
+        viewModelScope.launch {
+            _uiState.update { it.copy(productVisionState = ProductVisionUiState.Loading(bitmap)) }
+            val res = aiOrchestrator.analyzeProductAndHealthVision(bitmap, focusPrompt, _uiState.value.settings)
+            _uiState.update { state ->
+                state.copy(
+                    productVisionState = res.fold(
+                        onSuccess = { ProductVisionUiState.Success(bitmap, it) },
+                        onFailure = { ProductVisionUiState.Error(it.localizedMessage ?: "Product scan failed.") }
+                    )
+                )
+            }
+            res.getOrNull()?.let { rep ->
+                if (_uiState.value.settings.voiceReplyEnabled) {
+                    voiceEngine?.speak("${rep.identityAndPurpose}. ${rep.healthAndSafetyAssessment}", _uiState.value.settings)
+                }
+            }
+        }
+    }
+
+    // Context-Aware Smart Reminders
+    fun addSmartReminder(title: String, hoursFromNow: Int, isExamOrDeadline: Boolean, forceConfirm: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dueAt = System.currentTimeMillis() + hoursFromNow.coerceAtLeast(1) * 3_600_000L
+            val result = smartReminderAdvisor.evaluateAndSaveReminder(
+                title = title,
+                dueAtMillis = dueAt,
+                isExamOrDeadline = isExamOrDeadline,
+                addressName = settingsRepo.settings.value.addressName,
+                forceConfirm = forceConfirm
+            )
+            when (result) {
+                is ReminderSaveResult.Saved -> {
+                    _uiState.update { it.copy(pendingReminderConflict = null, voiceNotice = result.message) }
+                }
+                is ReminderSaveResult.ConflictNeedsConfirmation -> {
+                    _uiState.update { it.copy(pendingReminderConflict = result, voiceNotice = result.butlerWarning) }
+                    voiceEngine?.speak(result.butlerWarning, _uiState.value.settings)
+                }
+            }
+        }
+    }
+
+    fun confirmPendingReminderConflict() {
+        val pending = _uiState.value.pendingReminderConflict ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = smartReminderAdvisor.evaluateAndSaveReminder(
+                title = pending.proposedTitle,
+                dueAtMillis = pending.proposedDueAtMillis,
+                isExamOrDeadline = false,
+                addressName = settingsRepo.settings.value.addressName,
+                forceConfirm = true
+            )
+            if (res is ReminderSaveResult.Saved) {
+                _uiState.update { it.copy(pendingReminderConflict = null, voiceNotice = res.message) }
+            }
+        }
+    }
+
+    fun dismissPendingReminderConflict() {
+        _uiState.update { it.copy(pendingReminderConflict = null) }
+    }
+
+    fun deleteSmartReminder(id: String) {
+        viewModelScope.launch(Dispatchers.IO) { smartReminderAdvisor.deleteReminder(id) }
+    }
+
+    // Persona, Memory Manager, BYOK Keys & App Lock PIN
+    fun setAddressName(name: String) {
+        settingsRepo.setAddressName(name)
+        viewModelScope.launch(Dispatchers.IO) {
+            val lic = licenseManager.state.value
+            val s = settingsRepo.settings.value
+            cloudSyncRepo.syncLicenseAndPersona(s.addressName, s.wakeWord, lic.tier, lic.keyHash, s.butlerHumorLevel.toDouble())
+        }
+    }
+
+    fun setButlerHumorLevel(level: Float) = settingsRepo.setButlerHumorLevel(level)
+    fun setClapToWakeEnabled(enabled: Boolean) = settingsRepo.setClapToWakeEnabled(enabled)
+
+    fun saveMemory(title: String, content: String, isHighPriority: Boolean = false) {
+        if (title.isBlank() || content.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val item = MemoryEntity(
+                id = UUID.randomUUID().toString(),
+                title = title.trim(),
+                content = content.trim(),
+                isHighPriority = isHighPriority
+            )
+            localDb.memoryDao().upsert(item)
+            cloudSyncRepo.upsertMemory(item)
+        }
+    }
+
+    fun deleteMemory(id: String) {
+        viewModelScope.launch(Dispatchers.IO) { localDb.memoryDao().deleteById(id) }
+    }
+
+    fun clearAllMemories() {
+        viewModelScope.launch(Dispatchers.IO) { localDb.memoryDao().clearAll() }
+    }
+
+    fun setByokAiConfig(provider: AiProviderOption, apiKey: String) {
+        securePrefs.setActiveAiProvider(provider)
+        if (apiKey.isNotBlank()) securePrefs.setByokKey(provider, apiKey)
+        val missingKey = isSelectedByokKeyMissing(provider)
+        _uiState.update {
+            it.copy(
+                activeByokAiProvider = provider,
+                apiKeyMissing = missingKey,
+                voiceNotice = if (missingKey) {
+                    "${provider.displayName} selected — enter API key to activate."
+                } else {
+                    "AI provider set to ${provider.displayName}"
+                }
+            )
+        }
+    }
+
+    fun setByokTtsConfig(provider: TtsProviderOption, apiKey: String) {
+        securePrefs.setActiveTtsProvider(provider)
+        if (apiKey.isNotBlank()) securePrefs.setTtsByokKey(provider, apiKey)
+        _uiState.update { it.copy(activeByokTtsProvider = provider, voiceNotice = "TTS provider set to ${provider.displayName}") }
+    }
+
+    fun setAppLockPin(pin: String) {
+        securePrefs.setAppPin(pin)
+        _uiState.update { it.copy(appLockEnabled = securePrefs.isAppLockEnabled(), voiceNotice = "JARVIS App Lock PIN saved securely.") }
+    }
+
+    fun toggleAppLock(enabled: Boolean) {
+        securePrefs.setAppLockEnabled(enabled)
+        _uiState.update { it.copy(appLockEnabled = securePrefs.isAppLockEnabled()) }
+    }
+
+    fun unlockWithAppPin(pin: String): Boolean {
+        val ok = securePrefs.verifyAppPin(pin)
+        if (ok) _uiState.update { it.copy(appLocked = false) }
+        return ok
+    }
+
+    fun dismissGuardBanner() = JarvisGuardCoordinator.dismissLiveBanner()
+    fun clearGuardAlerts() = JarvisGuardCoordinator.clearAllAlerts(appContext)
+
+    // Universal Smartwatch & Fitband Companion Hub Actions
+    fun selectWatchTab(tab: WatchTab) = wearableHubManager.selectTab(tab)
+    fun refreshWatchBluetooth() = wearableHubManager.refreshBluetoothPermissions()
+    fun startWatchScan() { wearableHubManager.startWearableScan() }
+    fun stopWatchScan() = wearableHubManager.stopWearableScan()
+    fun pairWatchDevice(address: String) { wearableHubManager.pairWearable(address) }
+    fun connectWatchDevice(address: String) { wearableHubManager.connectWearable(address) }
+    fun disconnectWatchDevice(address: String) = wearableHubManager.disconnectWearable(address)
+    fun syncWatchNow() {
+        val msg = wearableHubManager.syncNow()
+        if (_uiState.value.settings.voiceReplyEnabled) {
+            voiceEngine?.speak(msg, _uiState.value.settings)
+        }
+    }
+    fun findMyWatch() {
+        val msg = wearableHubManager.findWatch()
+        if (_uiState.value.settings.voiceReplyEnabled) {
+            voiceEngine?.speak(msg, _uiState.value.settings)
+        }
+    }
+    fun startWatchWorkout(type: WorkoutType) {
+        wearableHubManager.startWorkout(type)
+        if (_uiState.value.settings.voiceReplyEnabled) {
+            voiceEngine?.speak("${type.title} started, Sir. Monitoring workout timer and live vitals.", _uiState.value.settings)
+        }
+    }
+    fun stopWatchWorkout() {
+        val summary = wearableHubManager.stopWorkout()
+        if (_uiState.value.settings.voiceReplyEnabled) {
+            voiceEngine?.speak(summary, _uiState.value.settings)
+        }
+    }
+    fun selectWatchFace(preset: WatchFacePreset) {
+        val msg = wearableHubManager.selectWatchFace(preset)
+        if (_uiState.value.settings.voiceReplyEnabled) {
+            voiceEngine?.speak(msg, _uiState.value.settings)
+        }
+    }
+    fun toggleWatchAlertSetting(key: String) = wearableHubManager.toggleAlertSetting(key)
+    fun triggerWatchRemoteCamera() {
+        phoneControlManager.openCameraApp(videoMode = false)
+        wearableHubManager.postRemoteFeedback("Watch Remote: Camera shutter screen launched.")
+    }
+    fun toggleWatchRemoteMusic() {
+        phoneControlManager.dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        wearableHubManager.postRemoteFeedback("Watch Remote: Media Play/Pause dispatched.")
+    }
+    fun nextWatchRemoteTrack() {
+        phoneControlManager.dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+        wearableHubManager.postRemoteFeedback("Watch Remote: Skipped to Next Track.")
+    }
+
+    override fun onCleared() {
+        callStateMonitor.stop()
+        FamilyFaceGuardEngine.stopSecurityAlarmTone()
+        voiceEngine?.release()
         smartHomeManager.release()
         taskManager.release()
+        wearableHubManager.release()
         bluetoothManager.release()
         wifiManager.release()
         phoneControlManager.release()
@@ -2125,12 +1719,6 @@ class JarvisAgentViewModel(
     }
 
     companion object {
-        private const val TAG = "JarvisAgentViewModel"
-        private const val KEY_CURRENT_CONVERSATION = "current_conversation_id"
-        private const val KEY_MORNING_BRIEFING = "morning_briefing_enabled"
-        private const val KEY_MORNING_BRIEFING_HOUR = "morning_briefing_hour"
-        private const val KEY_MORNING_BRIEFING_MINUTE = "morning_briefing_minute"
-
         fun provideFactory(
             application: Application,
             currentUserId: String,
@@ -2156,4 +1744,3 @@ class JarvisAgentViewModel(
         }
     }
 }
-

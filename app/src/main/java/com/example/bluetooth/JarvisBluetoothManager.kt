@@ -7,6 +7,8 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothSocket
@@ -64,6 +66,15 @@ class JarvisBluetoothManager(context: Context) {
     private var bleScanningActive = false
     private var classicDiscoveryActive = false
 
+    interface GattTelemetryListener {
+        fun onGattServicesDiscovered(address: String, gatt: BluetoothGatt)
+        fun onGattCharacteristicValue(address: String, characteristicUuid: UUID, value: ByteArray)
+        fun onGattDisconnected(address: String)
+    }
+
+    @Volatile
+    private var gattTelemetryListener: GattTelemetryListener? = null
+
     private val _adapterState = MutableStateFlow<BluetoothAdapterState>(BluetoothAdapterState.Disabled)
     val adapterState: StateFlow<BluetoothAdapterState> = _adapterState.asStateFlow()
 
@@ -75,6 +86,71 @@ class JarvisBluetoothManager(context: Context) {
 
     private val _logs = MutableStateFlow<List<BluetoothLogEntry>>(emptyList())
     val logs: StateFlow<List<BluetoothLogEntry>> = _logs.asStateFlow()
+
+    fun setGattTelemetryListener(listener: GattTelemetryListener?) {
+        gattTelemetryListener = listener
+    }
+
+    fun getActiveGatt(address: String): BluetoothGatt? = activeGattConnections[address]
+
+    fun getFirstConnectedGatt(): Pair<String, BluetoothGatt>? =
+        activeGattConnections.entries.firstOrNull()?.let { it.key to it.value }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun readGattCharacteristic(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic): Boolean {
+        if (!hasConnectPermission()) return false
+        return try {
+            gatt.readCharacteristic(characteristic)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun enableGattNotifications(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        cccdUuid: UUID
+    ): Boolean {
+        if (!hasConnectPermission()) return false
+        return try {
+            gatt.setCharacteristicNotification(characteristic, true)
+            val descriptor = characteristic.getDescriptor(cccdUuid) ?: return false
+            val payload = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeDescriptor(descriptor, payload) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                descriptor.value = payload
+                gatt.writeDescriptor(descriptor)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    @Suppress("DEPRECATION")
+    fun writeGattCharacteristic(
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        payload: ByteArray,
+        writeType: Int = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+    ): Boolean {
+        if (!hasConnectPermission()) return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                gatt.writeCharacteristic(characteristic, payload, writeType) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                characteristic.writeType = writeType
+                characteristic.value = payload
+                gatt.writeCharacteristic(characteristic)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
@@ -593,6 +669,7 @@ class JarvisBluetoothManager(context: Context) {
                         } catch (_: Exception) {
                         }
                         updateConnectionStatus(addr, ConnectionStatus.DISCONNECTED)
+                        gattTelemetryListener?.onGattDisconnected(addr)
                         addLog("BLE GATT disconnected from ${safeDeviceName(gatt.device)}.")
                     }
                 }
@@ -607,7 +684,54 @@ class JarvisBluetoothManager(context: Context) {
                     }
                     publishDevices()
                     addLog("Discovered $count GATT service(s) on ${safeDeviceName(gatt.device)}.")
+                    gattTelemetryListener?.onGattServicesDiscovered(addr, gatt)
                 }
+            }
+
+            @Deprecated("Deprecated in API 33")
+            @Suppress("DEPRECATION")
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int
+            ) {
+                if (status == BluetoothGatt.GATT_SUCCESS && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    characteristic.value?.let { bytes ->
+                        gattTelemetryListener?.onGattCharacteristicValue(gatt.device.address, characteristic.uuid, bytes.copyOf())
+                    }
+                }
+            }
+
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int
+            ) {
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    gattTelemetryListener?.onGattCharacteristicValue(gatt.device.address, characteristic.uuid, value.copyOf())
+                }
+            }
+
+            @Deprecated("Deprecated in API 33")
+            @Suppress("DEPRECATION")
+            override fun onCharacteristicChanged(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic
+            ) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    characteristic.value?.let { bytes ->
+                        gattTelemetryListener?.onGattCharacteristicValue(gatt.device.address, characteristic.uuid, bytes.copyOf())
+                    }
+                }
+            }
+
+            override fun onCharacteristicChanged(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray
+            ) {
+                gattTelemetryListener?.onGattCharacteristicValue(gatt.device.address, characteristic.uuid, value.copyOf())
             }
         }
 

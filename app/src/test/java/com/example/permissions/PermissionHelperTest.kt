@@ -76,4 +76,20 @@ class PermissionHelperTest {
         assertEquals("Camera (Live Vision)", PermissionHelper.describePermission(Manifest.permission.CAMERA))
         assertEquals("Microphone (Live Voice)", PermissionHelper.describePermission(Manifest.permission.RECORD_AUDIO))
     }
+
+    @Test
+    fun `setup step 4 contacts, phone calls, and notification permissions handle android 8 through 16`() {
+        assertArrayEquals(arrayOf(Manifest.permission.READ_CONTACTS), PermissionHelper.contactsPermissions())
+        assertArrayEquals(
+            arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_PHONE_STATE),
+            PermissionHelper.phoneCallPermissions()
+        )
+        assertArrayEquals(emptyArray<String>(), PermissionHelper.notificationPermissions(Build.VERSION_CODES.O))
+        assertArrayEquals(
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            PermissionHelper.notificationPermissions(Build.VERSION_CODES.TIRAMISU)
+        )
+        assertEquals("Contacts", PermissionHelper.describePermission(Manifest.permission.READ_CONTACTS))
+        assertEquals("Phone Calls", PermissionHelper.describePermission(Manifest.permission.CALL_PHONE))
+    }
 }

@@ -38,6 +38,11 @@ service cloud.firestore {
              (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
              (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 24)) &&
+             (!('addressName' in data) || (data.addressName is string && data.addressName.size() <= 60)) &&
+             (!('wakeWord' in data) || (data.wakeWord is string && data.wakeWord.size() <= 80)) &&
+             (!('licenseTier' in data) || (data.licenseTier in ['NORMAL', 'PREMIUM', 'ADMIN'])) &&
+             (!('licenseKeyHash' in data) || (data.licenseKeyHash is string && data.licenseKeyHash.size() <= 128)) &&
+             (!('butlerHumor' in data) || (data.butlerHumor is number && data.butlerHumor >= 0 && data.butlerHumor <= 1)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -69,6 +74,81 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
+    function isValidFamilyIdentity(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.fullName is string &&
+             data.fullName.size() >= 1 &&
+             data.fullName.size() <= 100 &&
+             data.age is int &&
+             data.age >= 0 &&
+             data.age <= 130 &&
+             data.relationship is string &&
+             data.relationship.size() >= 1 &&
+             data.relationship.size() <= 60 &&
+             data.callAs is string &&
+             data.callAs.size() >= 1 &&
+             data.callAs.size() <= 60 &&
+             (!('photoPath' in data) || (data.photoPath is string && data.photoPath.size() <= 500)) &&
+             (!('embeddingCsv' in data) || (data.embeddingCsv is string && data.embeddingCsv.size() <= 4000)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidMemory(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 120 &&
+             data.content is string &&
+             data.content.size() >= 1 &&
+             data.content.size() <= 1500 &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 32)) &&
+             (!('isHighPriority' in data) || (data.isHighPriority is bool)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSecurityAlert(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.sourceType is string &&
+             data.sourceType.size() >= 1 &&
+             data.sourceType.size() <= 40 &&
+             (!('senderOrNumber' in data) || (data.senderOrNumber is string && data.senderOrNumber.size() <= 120)) &&
+             data.summary is string &&
+             data.summary.size() >= 1 &&
+             data.summary.size() <= 500 &&
+             data.riskLevel in ['SAFE', 'CAUTION', 'HIGH_RISK'] &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidLicenseRecord(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             data.tier in ['NORMAL', 'PREMIUM', 'ADMIN'] &&
+             data.keyHash is string &&
+             data.keyHash.size() <= 128 &&
+             (!('keyHint' in data) || (data.keyHint is string && data.keyHint.size() <= 24)) &&
+             (!('linkedPercent' in data) || (data.linkedPercent is int && data.linkedPercent >= 0 && data.linkedPercent <= 100)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -76,7 +156,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'preferredLanguage', 'addressName', 'wakeWord', 'licenseTier', 'licenseKeyHash', 'butlerHumor', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -84,7 +164,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'preferredLanguage', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'preferredLanguage', 'addressName', 'wakeWord', 'licenseTier', 'licenseKeyHash', 'butlerHumor', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -108,6 +188,87 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'localFilePath', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(creationId);
+      }
+
+      match /familyIdentities/{identityId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(identityId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(identityId) &&
+                         incoming().keys().hasAll(['userId', 'fullName', 'age', 'relationship', 'callAs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'fullName', 'age', 'relationship', 'callAs', 'photoPath', 'embeddingCsv', 'createdAt', 'updatedAt']) &&
+                         isValidFamilyIdentity(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(identityId) &&
+                         isValidFamilyIdentity(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'age', 'relationship', 'callAs', 'photoPath', 'embeddingCsv', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(identityId);
+      }
+
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(memoryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(memoryId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'content', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'content', 'category', 'isHighPriority', 'createdAt', 'updatedAt']) &&
+                         isValidMemory(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(memoryId) &&
+                         isValidMemory(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'isHighPriority', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(memoryId);
+      }
+
+      match /securityAlerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(alertId) &&
+                         incoming().keys().hasAll(['userId', 'sourceType', 'summary', 'riskLevel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'sourceType', 'senderOrNumber', 'summary', 'riskLevel', 'createdAt', 'updatedAt']) &&
+                         isValidSecurityAlert(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(alertId);
+      }
+
+      match /licenses/{licenseId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(licenseId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(licenseId) &&
+                         incoming().keys().hasAll(['userId', 'displayName', 'tier', 'keyHash', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'displayName', 'email', 'tier', 'keyHash', 'keyHint', 'linkedPercent', 'createdAt', 'updatedAt']) &&
+                         isValidLicenseRecord(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(licenseId) &&
+                         isValidLicenseRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'tier', 'keyHash', 'keyHint', 'linkedPercent', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(licenseId);
       }
     }
   }

@@ -93,6 +93,25 @@ object PermissionHelper {
         }
     }
 
+    fun phoneStatePermissions(): Array<String> = arrayOf(Manifest.permission.READ_PHONE_STATE)
+
+    fun hasPhoneStatePermission(context: Context): Boolean =
+        isPermissionGranted(context, Manifest.permission.READ_PHONE_STATE)
+
+    fun contactsPermissions(): Array<String> = arrayOf(Manifest.permission.READ_CONTACTS)
+
+    fun hasContactsPermission(context: Context): Boolean =
+        isPermissionGranted(context, Manifest.permission.READ_CONTACTS)
+
+    fun phoneCallPermissions(): Array<String> = arrayOf(
+        Manifest.permission.CALL_PHONE,
+        Manifest.permission.READ_PHONE_STATE
+    )
+
+    fun hasPhoneCallPermission(context: Context): Boolean =
+        isPermissionGranted(context, Manifest.permission.CALL_PHONE) &&
+            isPermissionGranted(context, Manifest.permission.READ_PHONE_STATE)
+
     fun hasWriteSettingsPermission(context: Context): Boolean =
         Settings.System.canWrite(context)
 
@@ -218,6 +237,10 @@ object PermissionHelper {
             Manifest.permission.NEARBY_WIFI_DEVICES -> "Nearby Wi-Fi Devices"
             Manifest.permission.RECORD_AUDIO -> "Microphone (Live Voice)"
             Manifest.permission.CAMERA -> "Camera (Live Vision)"
+            Manifest.permission.READ_CONTACTS -> "Contacts"
+            Manifest.permission.CALL_PHONE -> "Phone Calls"
+            Manifest.permission.READ_PHONE_STATE -> "Phone State"
+            Manifest.permission.POST_NOTIFICATIONS -> "Notifications"
             else -> permission.substringAfterLast('.')
         }
     }

@@ -5,15 +5,24 @@ import com.example.accounts.AirbnbReservation
 import com.example.accounts.BankPortalEntry
 import com.example.ai.AiEngineRoute
 import com.example.ai.LiveVerifiedLink
+import com.example.ai.ProductVisionReport
+import com.example.avatar.JarvisAvatarState
+import com.example.avatar.JarvisAvatarStateResolver
 import com.example.connector.ConnectedWebsiteEntry
 import com.example.connector.InstalledAppEntry
 import com.example.control.PhoneControlSnapshot
+import com.example.crypto.AiProviderOption
+import com.example.crypto.TtsProviderOption
+import com.example.data.FamilyIdentityEntity
+import com.example.data.MemoryEntity
+import com.example.data.SmartReminderEntity
 import com.example.data.StudioCreation
+import com.example.family.FaceScanOutcome
+import com.example.guard.GuardLiveState
+import com.example.license.LicenseStateSnapshot
 import com.example.nlp.LocalNlpStatus
-import com.example.queue.ConversationSummary
 import com.example.queue.OfflineTaskEntity
 import com.example.queue.OfflineTaskMetrics
-import com.example.queue.ReminderEntity
 import com.example.queue.TaskStatus
 import com.example.security.ShieldLiveState
 import com.example.settings.JarvisSettings
@@ -22,12 +31,15 @@ import com.example.smarthome.SmartHomeDevice
 import com.example.smarthome.SmartHubConfig
 import com.example.voice.VoiceDiagnosticReport
 import com.example.voice.VoicePhase
+import com.example.wearable.WearableHubState
 import java.util.UUID
 
 enum class AgentRoute {
-    AGENT_BOARD,
     CHAT,
-    CHAT_LIST,
+    LIVE_VOICE,
+    WATCH_HUB,
+    FAMILY_GUARD,
+    VISION_SCANNER,
     STUDIO,
     PHONE_CONTROL,
     SMART_HOME,
@@ -37,9 +49,7 @@ enum class AgentRoute {
     WIFI,
     SECURITY,
     SETTINGS,
-    ADMIN_DASHBOARD,
-    LAB,
-    DESKTOP_PLUS
+    ADMIN_DASHBOARD
 }
 
 enum class MessageSender {
@@ -123,8 +133,16 @@ sealed interface VisionScanUiState {
     data class Error(val message: String) : VisionScanUiState
 }
 
+sealed interface ProductVisionUiState {
+    data object Idle : ProductVisionUiState
+    data class Loading(val bitmap: Bitmap) : ProductVisionUiState
+    data class Success(val bitmap: Bitmap, val report: ProductVisionReport) : ProductVisionUiState
+    data class Error(val message: String) : ProductVisionUiState
+}
+
 data class JarvisAgentUiState(
     val signedInDisplayName: String? = null,
+    val signedInEmail: String? = null,
     val messages: List<AgentMessage> = emptyList(),
     val isProcessing: Boolean = false,
     val activeEngineRoute: AiEngineRoute = AiEngineRoute.GEMINI_CONVERSATION,
@@ -138,9 +156,22 @@ data class JarvisAgentUiState(
     val micPermissionGranted: Boolean = false,
     val cameraPermissionGranted: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
+    val phoneStatePermissionGranted: Boolean = false,
     val missingWirelessPermissions: List<String> = emptyList(),
     val phoneControlState: PhoneControlSnapshot = PhoneControlSnapshot(),
     val shieldState: ShieldLiveState = ShieldLiveState(),
+    val guardState: GuardLiveState = GuardLiveState(),
+    val licenseState: LicenseStateSnapshot = LicenseStateSnapshot(),
+    val familyIdentities: List<FamilyIdentityEntity> = emptyList(),
+    val lastFaceScanOutcome: FaceScanOutcome? = null,
+    val memories: List<MemoryEntity> = emptyList(),
+    val reminders: List<SmartReminderEntity> = emptyList(),
+    val pendingReminderConflict: ReminderSaveResult.ConflictNeedsConfirmation? = null,
+    val productVisionState: ProductVisionUiState = ProductVisionUiState.Idle,
+    val activeByokAiProvider: AiProviderOption = AiProviderOption.AUTO_FIREBASE,
+    val activeByokTtsProvider: TtsProviderOption = TtsProviderOption.ANDROID_NATIVE,
+    val appLockEnabled: Boolean = false,
+    val appLocked: Boolean = false,
     val isOnline: Boolean = false,
     val activeWifiSsid: String? = null,
     val bluetoothConnectedCount: Int = 0,
@@ -169,24 +200,6 @@ data class JarvisAgentUiState(
     val discoveryLinks: List<LiveVerifiedLink> = emptyList(),
     val discoveryLoading: Boolean = false,
     val discoverySummary: String? = null,
-    // B30 — chat history (Room, on this phone only).
-    val conversations: List<ConversationSummary> = emptyList(),
-    val currentConversationId: String = "",
-    // P1-13 — reminders / todos.
-    val reminders: List<ReminderEntity> = emptyList(),
-    // P2-6 — long-term memories (only what the user asked to remember).
-    val savedMemories: List<MemoryEntity> = emptyList(),
-    // P2-17 — routines.
-    val routines: List<Routine> = emptyList(),
-    // B20 — per-message thumbs feedback, keyed by message id.
-    val messageFeedback: Map<String, Boolean> = emptyMap(),
-    // P1-15 — home cards.
-    val todayNewsSummary: String? = null,
-    // P2-13 — morning briefing hook (Slice C Settings toggle wires here).
-    val morningBriefingEnabled: Boolean = false,
-    val morningBriefingText: String? = null,
-    // M37 — voice timer: epoch millis the current quick timer ends (0 = none).
-    val quickTimerEndsAtMillis: Long = 0L,
     // Connected Accounts Vault (Airbnb & Banking)
     val vaultUnlocked: Boolean = true,
     val vaultDeviceSecured: Boolean = false,
@@ -197,32 +210,45 @@ data class JarvisAgentUiState(
     val airbnbStatusMessage: String? = null,
     val detectedBankApps: List<InstalledAppEntry> = emptyList(),
     val bankPortals: List<BankPortalEntry> = emptyList(),
-    val accountStatusMessage: String? = null
+    val accountStatusMessage: String? = null,
+    val wearableState: WearableHubState = WearableHubState(),
+    val apiKeyMissing: Boolean = false,
+    val happyPulseActive: Boolean = false
 ) {
     val pendingTaskCount: Int
         get() = tasks.count { it.status == TaskStatus.PENDING_NETWORK || it.status == TaskStatus.RUNNING }
 
     val edgeBorderActive: Boolean
         get() = edgeBorderMode || voicePhase != VoicePhase.IDLE || isProcessing
-}
 
-/**
- * Task time estimate (M38): "Expected to complete it in about 4 hours
- * 20 minutes", Sir. Rough by design — based on the steps still to do,
- * roughly 2 minutes a step for web work, 1 minute otherwise. Never exact.
- */
-fun estimateTaskTime(task: OfflineTaskEntity): String {
-    val remaining = (task.totalSteps - task.completedSteps).coerceAtLeast(1)
-    val perStepMinutes = if (task.prompt.contains("search", ignoreCase = true) ||
-        task.prompt.contains("web", ignoreCase = true) ||
-        task.prompt.contains("download", ignoreCase = true)
-    ) 2 else 1
-    val totalMinutes = remaining * perStepMinutes
-    val hours = totalMinutes / 60
-    val minutes = totalMinutes % 60
-    return when {
-        hours > 0 && minutes > 0 -> "about $hours hour${if (hours > 1) "s" else ""} $minutes minutes"
-        hours > 0 -> "about $hours hour${if (hours > 1) "s" else ""}"
-        else -> "about $minutes minute${if (minutes > 1) "s" else ""}"
-    }
+    val avatarState: JarvisAvatarState
+        get() = JarvisAvatarStateResolver.resolveFromEvents(
+            licenseUnlocked = licenseState.isUnlocked,
+            apiKeyMissing = apiKeyMissing,
+            hasGuardAlert = guardState.latestAlertBanner != null,
+            lastAssistantIsError = messages.lastOrNull { it.sender == MessageSender.ASSISTANT }?.isError == true,
+            hasActiveMediaError = mediaGenState is MediaGenUiState.Error ||
+                audioGenState is AudioGenUiState.Error ||
+                videoGenState is VideoGenUiState.Error ||
+                webBuildState is WebBuildUiState.Error ||
+                visionState is VisionScanUiState.Error ||
+                productVisionState is ProductVisionUiState.Error,
+            voicePhase = voicePhase,
+            isProcessing = isProcessing,
+            isStreamingReply = messages.any { it.isStreaming },
+            hasActiveAgentSteps = messages.any { it.isStreaming && it.agentSteps.isNotEmpty() },
+            isMediaOrWebLoading = mediaGenState is MediaGenUiState.Loading ||
+                audioGenState is AudioGenUiState.Loading ||
+                videoGenState is VideoGenUiState.Loading ||
+                webBuildState is WebBuildUiState.Loading ||
+                visionState is VisionScanUiState.Loading ||
+                productVisionState is ProductVisionUiState.Loading,
+            hasRunningQueueTask = tasks.any { it.status == TaskStatus.RUNNING },
+            isWearableOrLanWorking = isScanningLan || airbnbSyncLoading ||
+                wearableState.isScanning || wearableState.activeWorkout != null,
+            discoveryLoading = discoveryLoading,
+            activeEngineRoute = activeEngineRoute,
+            happyPulseActive = happyPulseActive,
+            sleepModeEnabled = settings.sleepModeEnabled
+        )
 }

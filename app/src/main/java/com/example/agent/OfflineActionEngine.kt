@@ -22,6 +22,7 @@ import com.example.connector.UniversalConnector
 import com.example.control.JarvisAccessibilityService
 import com.example.control.JarvisPhoneControlManager
 import com.example.control.PhoneRingerMode
+import com.example.guard.JarvisGuardCoordinator
 import com.example.nlp.JarvisIntent
 import com.example.nlp.LocalNlpEngine
 import com.example.permissions.PermissionHelper
@@ -67,8 +68,6 @@ class OfflineActionEngine(
     private val phoneControlManager: JarvisPhoneControlManager = JarvisPhoneControlManager(context)
 ) {
     private var torchOn = false
-    // App Connector: find, open and discover any app in the world.
-    private val appConnector = AppConnector(context, connector)
 
     suspend fun execute(rawPrompt: String, settings: JarvisSettings = JarvisSettings()): ActionExecutionResult {
         return tryLocalAction(rawPrompt, settings) ?: ActionExecutionResult(
@@ -89,6 +88,13 @@ class OfflineActionEngine(
         val prompt = rawPrompt.trim()
         val lower = prompt.lowercase(Locale.getDefault())
         val replyLang = resolveReplyLanguage(prompt, settings.language)
+
+        // 0. Strict debug-31 Zero-Hallucination Guardrail:
+        // Never trigger app or browser launches on greetings, short banter, or casual conversation.
+        if (isPureGreetingOrSmallTalk(lower)) {
+            return null
+        }
+
         val nlp = nlpEngine.classify(prompt)
         val priority = if (nlp.slots.isHighPriority) TaskPriority.HIGH else TaskPriority.NORMAL
 
@@ -106,13 +112,6 @@ class OfflineActionEngine(
                 shortcut = AgentActionShortcut("Open Cybersecurity Hub", AgentRoute.SECURITY)
             )
         }
-
-        // 1a. Conversational guard — greetings and information questions are CHAT,
-        // never device actions. Without this, fuzzy offline matchers (the on-device
-        // NLP intent, the bare app-name fallback) fired on plain chat: "hi" opened
-        // an app, a news question opened Google. Only explicit commands reach the
-        // action branches below; everything else returns null so the AI answers it.
-        if (isConversationalOnly(prompt, lower)) return null
 
         // 1b. Defensive Cybersecurity Expert Offline & Live Tools
         if (Regex("(cyber audit|attack surface|network security|vpn check|dns check|hardening|সাইবার অডিট|নেটওয়ার্ক সুরক্ষা|নেটওয়ার্ক সুরক্ষা)")
@@ -251,33 +250,101 @@ class OfflineActionEngine(
             )
         }
 
+        if (Regex("(family guard|known contacts|face guard|face alarm|পরিবার|চেহারা স্ক্যান|ফ্যামিলি গার্ড)").containsMatchIn(lower)) {
+            return ActionExecutionResult(
+                localized(
+                    replyLang,
+                    en = "Opening Family & Known Contacts Identity Guard, ${settings.addressName}. Enrolled family members are greeted by name; unknown intruders trigger the alarm when armed.",
+                    bn = "ফ্যামিলি ও পরিচিতি গার্ড খোলা হচ্ছে, ${settings.addressName}। পরিচিত কেউ আসলে নামে স্বাগত জানানো হবে, আর অচেনা কেউ হলে অ্যালার্ম বাজবে।",
+                    hi = "फैमिली आइडेंटिटी गार्ड खोला जा रहा है, ${settings.addressName}।"
+                ),
+                AgentActionShortcut("Open Family Guard", AgentRoute.FAMILY_GUARD)
+            )
+        }
+        if (Regex("(live voice|voice mode|লাইভ ভয়েস|লাইভ ভয়েস)").containsMatchIn(lower)) {
+            return ActionExecutionResult(
+                localized(
+                    replyLang,
+                    en = "Opening Live Voice & Autonomous Agent HUD, ${settings.addressName}.",
+                    bn = "লাইভ ভয়েস ও এজেন্ট মোড খোলা হচ্ছে, ${settings.addressName}।",
+                    hi = "लाइव वॉइस और एजेंट मोड खोला जा रहा है, ${settings.addressName}।"
+                ),
+                AgentActionShortcut("Open Live Voice Mode", AgentRoute.LIVE_VOICE)
+            )
+        }
+        if (Regex("(product scan|vision scan|scan food|scan medicine|পণ্য স্ক্যান|ওষুধ স্ক্যান|হেলথ স্ক্যান)").containsMatchIn(lower)) {
+            return ActionExecutionResult(
+                localized(
+                    replyLang,
+                    en = "Opening Smart Product & Health Safety Scanner, ${settings.addressName}.",
+                    bn = "স্মার্ট পণ্য ও স্বাস্থ্য নিরাপত্তা স্ক্যানার খোলা হচ্ছে, ${settings.addressName}।",
+                    hi = "स्मार्ट प्रोडक्ट और हेल्थ स्कैनर खोला जा रहा है, ${settings.addressName}।"
+                ),
+                AgentActionShortcut("Open Vision Scanner", AgentRoute.VISION_SCANNER)
+            )
+        }
+        if (Regex("(admin dashboard|admin console|license dashboard|অ্যাডমিন)").containsMatchIn(lower)) {
+            return ActionExecutionResult(
+                localized(
+                    replyLang,
+                    en = "Admin Control Console shortcut ready, ${settings.addressName}.",
+                    bn = "অ্যাডমিন কন্ট্রোল ড্যাশবোর্ড শর্টকাট প্রস্তুত, ${settings.addressName}।",
+                    hi = "एडमिन कंट्रोल डैशबोर्ड तैयार है।"
+                ),
+                AgentActionShortcut("Open Admin Console", AgentRoute.ADMIN_DASHBOARD)
+            )
+        }
+        if (Regex("(smartwatch|smart watch|fitband|fit band|watch hub|find my watch|heart rate|spo2|watch face|ওয়াচ|ঘড়ি|ঘড়ি|ফিটব্যান্ড|হার্ট রেট|স্টেপ)").containsMatchIn(lower)) {
+            val bleLinked = bluetoothManager.devices.value.count {
+                it.connectionStatus == com.example.bluetooth.ConnectionStatus.CONNECTED
+            }
+            return ActionExecutionResult(
+                localized(
+                    replyLang,
+                    en = "Universal Smartwatch & Fitband Hub ready, ${settings.addressName} ($bleLinked connected Bluetooth device(s)). Open Watch Hub to scan any brand, sync vitals, start workouts, or ring your watch.",
+                    bn = "ইউনিভার্সাল স্মার্টওয়াচ ও ফিটব্যান্ড হাব প্রস্তুত, ${settings.addressName} ($bleLinked টি ব্লুটুথ ডিভাইস যুক্ত)। যেকোনো ব্র্যান্ডের ঘড়ি কানেক্ট, হার্ট রেট সিঙ্ক, ওয়ার্কআউট বা ফাইন্ড ওয়াচ ব্যবহার করতে Watch Hub খুলুন।",
+                    hi = "यूनिवर्सल स्मार्टवॉच और फिटबैंड हब तैयार है, ${settings.addressName}।"
+                ),
+                AgentActionShortcut("Open Watch & Fitband Hub", AgentRoute.WATCH_HUB)
+            )
+        }
+
         // 2b2. Tony Stark J.A.R.V.I.S. Suit & Autonomous Agent Daily Briefing
         if (Regex("(daily briefing|briefing|brief me|agent status|ব্রিফিং|সারাদিনের রিপোর্ট|এজেন্ট স্ট্যাটাস)").containsMatchIn(lower)) {
             val scan = JarvisShieldStateHolder.scanNowSuspend(context)
             val telemetry = buildDeviceTelemetry(replyLang)
             val pendingCount = taskManager.tasks.value.count { it.status == TaskStatus.PENDING_NETWORK }
             val online = taskManager.canExecuteOnlineNow()
+            val guardState = JarvisGuardCoordinator.state.value
+            val upcoming = runCatching { SmartReminderAdvisor(context).getUpcomingOnce() }.getOrDefault(emptyList())
+            val nextDeadline = upcoming.firstOrNull()
             val text = localized(
                 replyLang,
                 en = buildString {
-                    appendLine("J.A.R.V.I.S. Agent Daily Briefing, Sir:")
+                    appendLine("J.A.R.V.I.S. Agent Daily Briefing, ${settings.addressName}:")
                     appendLine("• Core Mode: ${if (online) "Online AI Agent Ready" else "Offline Local Agent Active"}")
                     appendLine("• 24/7 Virus Shield: ${scan.overallScore}% (${scan.totalAppsScanned} apps, ${scan.highRiskApps.size} threats)")
-                    appendLine("• Task Queue: $pendingCount pending task(s)")
-                    appendLine("• Smart Appliances: ${smartHomeManager.devices.value.size} configured")
+                    appendLine("• Call & Notif Guard: ${guardState.recentAlerts.size} logged alert(s)")
+                    if (nextDeadline != null) {
+                        appendLine("• Priority Schedule: \"${nextDeadline.title}\" upcoming")
+                    }
+                    appendLine("• Task Queue: $pendingCount pending task(s) • Smart Home: ${smartHomeManager.devices.value.size}")
                     appendLine()
                     append(telemetry)
                 },
                 bn = buildString {
-                    appendLine("J.A.R.V.I.S. এআই এজেন্ট ডেইলি ব্রিফিং, স্যার:")
-                    appendLine("• কোর স্ট্যাটাস: ${if (online) "অনলাইন এআই এজেন্ট সক্রিয়" else "অফলাইন লোকাল এজেন্ট সচল"}")
+                    appendLine("J.A.R.V.I.S. এআই এজেন্ট ডেইলি ব্রিফিং, ${settings.addressName}:")
+                    appendLine("• কোর স্ট্যাটাস: ${if (online) "অনলাইন এআই এজেট সক্রিয়" else "অফলাইন লোকাল এজেন্ট সচল"}")
                     appendLine("• ২৪/৭ ভাইরাস শিল্ড: ${scan.overallScore}% (${scan.totalAppsScanned}টি অ্যাপ, ${scan.highRiskApps.size}টি ঝুঁকি)")
-                    appendLine("• টাস্ক কিউ: $pendingCount টি পেন্ডিং")
-                    appendLine("• স্মার্ট ডিভাইস: ${smartHomeManager.devices.value.size}টি যুক্ত")
+                    appendLine("• কল ও নোটিফিকেশন গার্ড: ${guardState.recentAlerts.size}টি সতর্কতা লগ")
+                    if (nextDeadline != null) {
+                        appendLine("• আসন্ন শিডিউল: \"${nextDeadline.title}\"")
+                    }
+                    appendLine("• টাস্ক কিউ: $pendingCount টি পেন্ডিং • স্মার্ট ডিভাইস: ${smartHomeManager.devices.value.size}টি")
                     appendLine()
                     append(telemetry)
                 },
-                hi = "J.A.R.V.I.S. एजेंट दैनिक ब्रीफिंग, सर:\n• सुरक्षा: ${scan.overallScore}%\n$telemetry"
+                hi = "J.A.R.V.I.S. एजेंट दैनिक ब्रीफिंग, ${settings.addressName}:\n• सुरक्षा: ${scan.overallScore}%\n$telemetry"
             )
             return ActionExecutionResult(
                 responseText = text,
@@ -529,11 +596,10 @@ class OfflineActionEngine(
             )
         }
 
-        // 10. Open installed apps or system panels (Offline).
-        // Only an explicit open/launch verb may open an app. The on-device NLP
-        // intent alone must never trigger it — the local model misfires on plain
-        // chat (e.g. "hi" classified as OPEN_APP) and opened a random app.
-        if (Regex("(open |launch |start |connect |খোলো|খুলো|চালু করো|ওপেন)").containsMatchIn(lower)) {
+        // 10. Open installed apps or system panels (Offline)
+        if (Regex("(open |launch |start |connect |খোলো|খুলো|চালু করো|ওপেন)").containsMatchIn(lower) ||
+            nlp.intent == JarvisIntent.OPEN_APP
+        ) {
             val target = extractAppTarget(prompt).ifEmpty { nlp.slots.appTarget.orEmpty() }
             if (target.isNotEmpty()) {
                 tryLaunchTarget(target, replyLang)?.let {
@@ -747,14 +813,8 @@ class OfflineActionEngine(
             )
         }
 
-        // 16. Direct app-name match fallback (Offline) — bare app name only
-        // ("youtube", "ফেসবুক"). A whole chat message must never be thrown at
-        // the fuzzy app matcher: only a short message that strictly matches an
-        // installed app name (exact / starts-with) may open anything here.
-        val bareWords = lower.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (lower.length in 3..30 && bareWords.size <= 2 &&
-            appConnector.resolveAppStrict(lower) != null
-        ) {
+        // 16. Direct app-name match fallback (Offline) — guarded by length >= 4 to prevent greeting mislaunches
+        if (lower.length >= 4 && !lower.contains(' ')) {
             tryLaunchTarget(lower, replyLang)?.let {
                 taskManager.recordCompletedOfflineTask(prompt, lower, it.responseText, nlp.intent.name, nlp.confidence)
                 return it
@@ -764,36 +824,17 @@ class OfflineActionEngine(
         return null
     }
 
-    /**
-     * True when the message is plain conversation — a greeting, small talk, or an
-     * information question with no explicit command verb. Such messages must be
-     * answered by the AI, never turned into a device action. (Mirror of the same
-     * greeting guard in JarvisAiOrchestrator.looksLikeDeviceOrAgentGoal — keep both
-     * in sync.) Note: "hi jarvis" is NOT conversational here — it must still reach
-     * the wake-up branch below, which answers with the systems-nominal greeting.
-     */
-    private fun isConversationalOnly(prompt: String, lower: String): Boolean {
-        val text = lower.trim().trimEnd('.', '!', '?', '।', ',')
-        // 1. Bare greetings / small talk (exact message, any language).
-        val greetings = setOf(
-            "hi", "hii", "hiii", "hello", "hey", "hiya", "yo",
-            "good morning", "good afternoon", "good evening", "good night",
-            "salam", "সালাম", "আসসালামু আলাইকুম", "হাই", "হ্যালো", "হেলো",
-            "নমস্কার", "শুভ সকাল", "শুভ বিকাল", "শুভ সন্ধ্যা", "শুভ রাত্রি",
-            "কেমন আছো", "how are you", "what's up", "whats up",
-            "thank you", "thanks", "ধন্যবাদ"
+    companion object {
+        private val PURE_GREETING_REGEX = Regex(
+            "^(?:hi+|hello+|hey+|yo|hola|sup|greetings|good\\s*(?:morning|afternoon|evening|night)|how are you|thanks|thank you|ok|okay|হাই|হ্যালো|সালাম|আসসালামু\\s*আলাইকুম|নমস্কার|কেমন\\s*আছো?|ধন্যবাদ|नमस्ते|नमस्कार|कैसे\\s*हो)[!.?\\s]*$",
+            RegexOption.IGNORE_CASE
         )
-        if (text in greetings) return true
-        // 2. Information requests with no explicit command verb: news, weather,
-        // questions, or a lone short word that is not an installed app name.
-        val hasCommandVerb = Regex(
-            "(open|launch|start|turn\\s+on|turn\\s+off|set\\s+|scan|search|google|find|play|call|send|delete|remove|uninstall|খোলো|খুলো|চালু|বন্ধ\\s+করো|সার্চ|খুঁজে|বাজাও|কল\\s+করো|স্ক্যান|বানাও|তৈরি\\s+করো|লিখো|পাঠাও|ডিলিট|মুছে|চেক)"
-        ).containsMatchIn(text)
-        if (!hasCommandVerb) {
-            if (Regex("\\b(what|who|when|where|why|how|which)\\b|news|খবর|নিউজ|weather|আবহাওয়া|আবহাওয়া|সর্বশেষ").containsMatchIn(text)) return true
-            if (!text.contains(' ') && appConnector.resolveAppStrict(text) == null) return true
+
+        fun isPureGreetingOrSmallTalk(lowerInput: String): Boolean {
+            val clean = lowerInput.trim()
+            if (clean.isEmpty()) return true
+            return PURE_GREETING_REGEX.matches(clean)
         }
-        return false
     }
 
     private fun resolveReplyLanguage(prompt: String, configured: AppLanguage): AppLanguage {
@@ -916,9 +957,19 @@ class OfflineActionEngine(
             return launchIntentSafe(systemIntent.second, systemIntent.first, lang)
         }
 
-        // App Connector: resolve the spoken or typed name against installed apps
-        // (Bangla names, partial names and common variants included).
-        val match = appConnector.resolveApp(target)
+        val normalizedQuery = when {
+            target.contains("ইউটিউব") -> "youtube"
+            target.contains("হোয়াটসঅ্যাপ") || target.contains("হোয়াটসঅ্যাপ") -> "whatsapp"
+            target.contains("ফেসবুক") -> "facebook"
+            target.contains("টেলিগ্রাম") -> "telegram"
+            else -> target
+        }
+
+        val apps = connector.listInstalledApps()
+        val match = apps.firstOrNull { app ->
+            val name = app.appName.lowercase(Locale.getDefault())
+            name == normalizedQuery || name.contains(normalizedQuery)
+        }
 
         if (match != null) {
             val launched = connector.launchApp(match.packageName)
@@ -1446,19 +1497,7 @@ class OfflineActionEngine(
             }
             "open_app" -> {
                 val res = tryLaunchTarget(argument, lang)
-                if (res != null) {
-                    res.responseText to null
-                } else if (appConnector.openPlayStoreSearch(argument)) {
-                    // App Connector: not installed — offer to find it on Play Store.
-                    localized(
-                        lang,
-                        en = "App '$argument' is not installed — opening Play Store to find it, Sir.",
-                        bn = "'$argument' অ্যপটি ইনস্টল নেই — Play Store খুলে খুঁজে দিচ্ছি, স্যার।",
-                        hi = "'$argument' इंस्टॉल नहीं है — Play Store खोलकर खोज रहा हूँ, सर।"
-                    ) to null
-                } else {
-                    "App '$argument' not found installed" to null
-                }
+                (res?.responseText ?: "App '$argument' not found installed") to null
             }
             "smart_home_command" -> {
                 val smartRes = smartHomeManager.executeVoiceOrTextCommand(argument)

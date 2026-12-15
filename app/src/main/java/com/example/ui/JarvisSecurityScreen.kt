@@ -21,9 +21,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AirplanemodeActive
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -57,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.guard.GuardLiveState
+import com.example.guard.JarvisGuardCoordinator
 import com.example.security.JarvisSecurityEngine
 import com.example.security.ScamAnalysisReport
 import com.example.security.ShieldLiveState
@@ -64,6 +68,7 @@ import com.example.security.ThreatLevel
 import com.example.security.WebsiteAuditReport
 import com.example.ui.theme.JarvisAlertRed
 import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisCrimsonAlarm
 import com.example.ui.theme.JarvisCyan
 import com.example.ui.theme.JarvisEmerald
 import com.example.ui.theme.JarvisGold
@@ -77,6 +82,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun JarvisSecurityScreen(
     shieldState: ShieldLiveState = ShieldLiveState(),
+    guardState: GuardLiveState = GuardLiveState(),
     notificationPermissionGranted: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
     onToggleContinuousShield: (Boolean) -> Unit = {},
@@ -85,6 +91,7 @@ fun JarvisSecurityScreen(
     onDeleteNextThreat: () -> Unit = {},
     onTrustPackage: (String) -> Unit = {},
     onUntrustPackage: (String) -> Unit = {},
+    onClearGuardAlerts: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -297,7 +304,7 @@ fun JarvisSecurityScreen(
                                     onClick = onDeleteNextThreat,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (highCount > 0) JarvisAlertRed else JarvisGold,
-                                        contentColor = JarvisNavy
+                                        contentColor = if (highCount > 0) Color.White else JarvisNavy
                                     ),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
@@ -310,6 +317,103 @@ fun JarvisSecurityScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Real-Time Call (including Call-Waiting) & Notification Security Guard
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = JarvisSurface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (guardState.callWaitingDetected) JarvisCrimsonAlarm else JarvisCyan.copy(alpha = 0.55f)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = JarvisCyan)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Real-Time Call & Notification Guard",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = JarvisTextPrimary
+                                )
+                                Text(
+                                    text = "Notif Listener: ${if (guardState.notificationGuardConnected) "ACTIVE" else "OFF"} • Call Monitor: ${if (guardState.callStateMonitorActive || guardState.callScreeningEnabled) "ARMED" else "STANDBY"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (guardState.notificationGuardConnected) JarvisEmerald else JarvisGold
+                                )
+                            }
+                        }
+                        if (guardState.callWaitingDetected) {
+                            Surface(
+                                color = JarvisCrimsonAlarm.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, JarvisCrimsonAlarm),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Call-Waiting Active (${guardState.lastCallerNumber ?: "Incoming"}) — Stay alert against OTP/bank fraud.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = JarvisCrimsonAlarm,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching { context.startActivity(JarvisGuardCoordinator.createNotificationListenerSettingsIntent()) }
+                                },
+                                border = BorderStroke(1.dp, JarvisCyan),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("security_open_notif_listener_button")
+                            ) {
+                                Text("Notif Access", color = JarvisCyan)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val i = JarvisGuardCoordinator.createCallScreeningRoleIntent(context)
+                                    if (i != null) runCatching { context.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                },
+                                border = BorderStroke(1.dp, JarvisGold),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("security_call_screening_button")
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = null, tint = JarvisGold)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Call Screener", color = JarvisGold)
+                            }
+                        }
+                        if (guardState.recentAlerts.isNotEmpty()) {
+                            guardState.recentAlerts.take(4).forEach { al ->
+                                Surface(
+                                    color = JarvisSurfaceElevated,
+                                    border = BorderStroke(1.dp, JarvisCrimsonAlarm.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text("${al.sourceType} • ${al.senderOrNumber}", style = MaterialTheme.typography.labelSmall, color = JarvisGold)
+                                        Text(al.summary, style = MaterialTheme.typography.bodySmall, color = JarvisTextPrimary)
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onClearGuardAlerts,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("Clear Guard Incident Log", color = JarvisCrimsonAlarm)
                             }
                         }
                     }
@@ -783,7 +887,19 @@ fun JarvisSecurityScreen(
                         )
                         if (password.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            val (label, color) = remember(password) { evaluatePassword(password) }
+                            val score = remember(password) { evaluatePasswordScore(password) }
+                            val label = when {
+                                score <= 1 -> "Weak"
+                                score <= 3 -> "Moderate"
+                                score == 4 -> "Strong"
+                                else -> "Very Strong"
+                            }
+                            val color = when {
+                                score <= 1 -> JarvisAlertRed
+                                score <= 3 -> JarvisGold
+                                score == 4 -> JarvisCyan
+                                else -> JarvisEmerald
+                            }
                             Text(
                                 text = "$label • Length ${password.length}",
                                 style = MaterialTheme.typography.labelMedium,
@@ -797,6 +913,7 @@ fun JarvisSecurityScreen(
     }
 }
 
+@androidx.compose.runtime.Composable
 private fun colorForThreat(level: ThreatLevel): Color {
     return when (level) {
         ThreatLevel.SAFE -> JarvisEmerald
@@ -805,18 +922,12 @@ private fun colorForThreat(level: ThreatLevel): Color {
     }
 }
 
-private fun evaluatePassword(pw: String): Pair<String, Color> {
+private fun evaluatePasswordScore(pw: String): Int {
     var score = 0
     if (pw.length >= 8) score++
     if (pw.length >= 12) score++
     if (pw.any { it.isLowerCase() } && pw.any { it.isUpperCase() }) score++
     if (pw.any { it.isDigit() }) score++
     if (pw.any { !it.isLetterOrDigit() }) score++
-
-    return when {
-        score <= 1 -> "Weak" to JarvisAlertRed
-        score <= 3 -> "Moderate" to JarvisGold
-        score == 4 -> "Strong" to JarvisCyan
-        else -> "Very Strong" to JarvisEmerald
-    }
+    return score
 }

@@ -14,21 +14,36 @@ import java.util.Locale
  */
 class LocalNlpEngine(context: Context? = null) {
 
+    private val appContext = context?.applicationContext
     private val model = TfliteFloatIntentModel()
-    private val externalTflitePresent: Boolean = context?.let { detectExternalTfliteModel(it) } ?: false
+    @Volatile
+    private var externalTflitePresent: Boolean = false
+    @Volatile
+    private var externalModelChecked: Boolean = false
 
     private val _status = MutableStateFlow(
         LocalNlpStatus(
-            modelName = if (externalTflitePresent) {
-                "jarvis_intent_nlp.tflite + Local Bow-Softmax"
-            } else {
-                "jarvis-bow-softmax-v1 (Float32 Tensor)"
-            },
+            modelName = "jarvis-bow-softmax-v1 (Float32 Tensor)",
             vocabSize = model.vocabularySize,
-            externalTfliteModelFound = externalTflitePresent
+            externalTfliteModelFound = false
         )
     )
     val status: StateFlow<LocalNlpStatus> = _status.asStateFlow()
+
+    fun refreshExternalModelStatus() {
+        if (externalModelChecked) return
+        externalModelChecked = true
+        val found = appContext?.let { detectExternalTfliteModel(it) } ?: false
+        externalTflitePresent = found
+        if (found) {
+            _status.update {
+                it.copy(
+                    modelName = "jarvis_intent_nlp.tflite + Local Bow-Softmax",
+                    externalTfliteModelFound = true
+                )
+            }
+        }
+    }
 
     fun classify(rawInput: String): NlpClassificationResult {
         val startNs = System.nanoTime()

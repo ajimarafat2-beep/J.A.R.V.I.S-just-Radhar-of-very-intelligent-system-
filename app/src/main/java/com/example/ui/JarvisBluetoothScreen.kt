@@ -757,8 +757,8 @@ private fun BluetoothDeviceCard(
                     onClick = onConnectClick,
                     enabled = !isConnecting,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isConnected) JarvisAlertRed.copy(alpha = 0.85f) else JarvisCyan,
-                        contentColor = if (isConnected) JarvisTextPrimary else JarvisNavy
+                        containerColor = if (isConnected) JarvisAlertRed.copy(alpha = 0.90f) else JarvisCyan,
+                        contentColor = if (isConnected) Color.White else JarvisNavy
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -954,6 +954,7 @@ private fun iconForCategory(category: DeviceCategory): ImageVector {
     }
 }
 
+@androidx.compose.runtime.Composable
 private fun signalColor(rssi: Int): Color {
     return when {
         rssi >= -60 -> JarvisEmerald

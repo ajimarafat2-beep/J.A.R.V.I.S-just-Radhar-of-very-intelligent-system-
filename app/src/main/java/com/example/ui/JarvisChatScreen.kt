@@ -5,10 +5,17 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,34 +40,37 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.AlarmAdd
+import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Queue
+import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.ThumbDown
-import androidx.compose.material.icons.filled.ThumbUp
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,11 +85,12 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,9 +105,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -105,25 +120,26 @@ import com.example.agent.AgentMessage
 import com.example.agent.AgentRoute
 import com.example.agent.JarvisAgentUiState
 import com.example.agent.MessageSender
+import com.example.ai.AiEngineRoute
+import com.example.ai.JarvisMediaComposer
+import com.example.avatar.JarvisAvatarState
+import com.example.settings.AppThemeMode
+import com.example.settings.JarvisSettings
 import com.example.ui.theme.JarvisAlertRed
 import com.example.ui.theme.JarvisBorder
 import com.example.ui.theme.JarvisCyan
 import com.example.ui.theme.JarvisCyanDim
 import com.example.ui.theme.JarvisEmerald
 import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisMuseBlue
 import com.example.ui.theme.JarvisNavy
+import com.example.ui.theme.JarvisOnAccent
 import com.example.ui.theme.JarvisSurface
 import com.example.ui.theme.JarvisSurfaceElevated
 import com.example.ui.theme.JarvisTextMuted
 import com.example.ui.theme.JarvisTextPrimary
+import com.example.ui.theme.JarvisTheme
 import com.example.voice.VoicePhase
-
-import com.example.ai.JarvisMediaComposer
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownColor
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -141,25 +157,27 @@ fun JarvisChatScreen(
     onRequestMicPermission: () -> Unit,
     onRequestCameraAndMicPermission: () -> Unit,
     onDismissVoiceNotice: () -> Unit,
-    onStopGeneration: () -> Unit,
-    onRegenerate: () -> Unit = {},
-    onRetryMessage: (String) -> Unit = {},
-    onFeedback: (String, Boolean) -> Unit = { _, _ -> },
-    messageFeedback: Map<String, Boolean> = emptyMap(),
+    onDismissGuardBanner: () -> Unit = {},
     modifier: Modifier = Modifier,
     voiceRmsProvider: (() -> Float)? = null
 ) {
-    // B19: draft / sheet state survives rotation. The attached bitmap stays
-    // in plain remember — a large bitmap in rememberSaveable risks a
-    // TransactionTooLargeException on rotation.
-    var inputText by rememberSaveable { mutableStateOf("") }
+    var inputText by remember { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var showQuickToolsSheet by rememberSaveable { mutableStateOf(false) }
+    var replyQuote by remember { mutableStateOf<AgentMessage?>(null) }
+    var showQuickToolsSheet by remember { mutableStateOf(false) }
+    var artifactPreviewContent by remember { mutableStateOf<String?>(null) }
+    var actionTargetMessage by remember { mutableStateOf<AgentMessage?>(null) }
+    val messageReactions = remember { mutableStateMapOf<String, String>() }
+
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val effectiveRmsProvider: () -> Float = voiceRmsProvider ?: { uiState.voiceRmsLevel }
+
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.canScrollForward && uiState.messages.isNotEmpty() }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -179,26 +197,24 @@ fun JarvisChatScreen(
         if (bmp != null) attachedBitmap = bmp
     }
 
-    // Auto-scroll (B14): only follow the conversation while the user is
-    // already at the bottom. A new message animates down; a streaming reply
-    // follows instantly as its text grows. If the user scrolled up to read
-    // history, leave them alone.
-    var previousSize by remember { mutableStateOf(0) }
-    val lastMessageTextLength = uiState.messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(uiState.messages.size, lastMessageTextLength) {
+    LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()
-            val wasAtBottom = lastVisible == null ||
-                lastVisible.index >= (previousSize - 1).coerceAtLeast(0)
-            if (wasAtBottom) {
-                if (uiState.messages.size == previousSize) {
-                    listState.scrollToItem(uiState.messages.lastIndex)
-                } else {
-                    listState.animateScrollToItem(uiState.messages.lastIndex)
-                }
-            }
+            listState.animateScrollToItem(uiState.messages.lastIndex)
         }
-        previousSize = uiState.messages.size
+    }
+
+    fun dispatchInput() {
+        if (inputText.isNotBlank() || attachedBitmap != null) {
+            val payload = if (replyQuote != null) {
+                "Replying to \"${replyQuote!!.text.take(70)}\": ${inputText.trim()}"
+            } else {
+                inputText
+            }
+            onSendMessage(payload, attachedBitmap)
+            inputText = ""
+            attachedBitmap = null
+            replyQuote = null
+        }
     }
 
     Column(
@@ -207,9 +223,8 @@ fun JarvisChatScreen(
             .background(JarvisNavy),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // B21: the voice strip shows only while voice is actually active —
-        // never just because the wake word is enabled.
         if (uiState.voicePhase != VoicePhase.IDLE ||
+            uiState.settings.wakeWordEnabled ||
             uiState.liveTranscript.isNotBlank() ||
             uiState.voiceNotice != null
         ) {
@@ -225,6 +240,42 @@ fun JarvisChatScreen(
             )
         }
 
+        uiState.guardState.latestAlertBanner?.let { guardAlert ->
+            Surface(
+                color = JarvisAlertRed.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, JarvisAlertRed),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .clickable { onNavigateRoute(AgentRoute.SECURITY) }
+                    .testTag("chat_guard_alert_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = "Security warning",
+                        tint = JarvisAlertRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "${guardAlert.sourceType}: ${guardAlert.summary}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = JarvisTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismissGuardBanner, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss guard alert", tint = JarvisTextMuted)
+                    }
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -232,7 +283,7 @@ fun JarvisChatScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             if (uiState.messages.isEmpty()) {
-                JarvisReplicaWelcomeCanvas(
+                JarvisMuseWelcomeCanvas(
                     uiState = uiState,
                     voiceRmsProvider = effectiveRmsProvider,
                     onPromptClick = { onSendMessage(it, null) },
@@ -257,21 +308,31 @@ fun JarvisChatScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 760.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 72.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(uiState.messages, key = { it.id }) { msg ->
-                        JarvisChatMessageItem(
+                        JarvisMuseChatMessageItem(
                             message = msg,
+                            settings = uiState.settings,
+                            globalAvatarState = uiState.avatarState,
+                            reaction = messageReactions[msg.id],
+                            onDoubleTapHeart = {
+                                if (msg.sender == MessageSender.ASSISTANT) {
+                                    if (messageReactions[msg.id] == "❤️") {
+                                        messageReactions.remove(msg.id)
+                                    } else {
+                                        messageReactions[msg.id] = "❤️"
+                                    }
+                                }
+                            },
+                            onLongPress = { actionTargetMessage = msg },
                             onCopy = { clipboard.setText(AnnotatedString(msg.text)) },
                             onSpeak = { onSpeakMessage(msg.text) },
+                            onReply = { replyQuote = msg },
+                            onQuickPrompt = { followUp -> onSendMessage(followUp, null) },
                             onOpenUrl = onOpenUrl,
-                            onRegenerate = onRegenerate,
-                            onRetry = { onRetryMessage(msg.id) },
-                            onFeedback = { liked -> onFeedback(msg.id, liked) },
-                            feedback = messageFeedback[msg.id],
-                            showRegenerate = msg.sender == MessageSender.ASSISTANT &&
-                                msg.id == uiState.messages.lastOrNull { it.sender == MessageSender.ASSISTANT }?.id,
+                            onOpenArtifact = { artifactPreviewContent = it },
                             onShortcut = { shortcut ->
                                 if (shortcut.requestPermissions) {
                                     onRequestWirelessPermissions()
@@ -283,9 +344,44 @@ fun JarvisChatScreen(
                     }
                 }
             }
+
+            // Floating Muse Blue Scroll-to-Bottom Button (↓)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottom,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+            ) {
+                Surface(
+                    color = JarvisMuseBlue,
+                    shape = CircleShape,
+                    shadowElevation = 6.dp,
+                    onClick = {
+                        scope.launch {
+                            if (uiState.messages.isNotEmpty()) {
+                                listState.animateScrollToItem(uiState.messages.lastIndex)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_scroll_to_bottom_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowDownward,
+                            contentDescription = "Scroll to latest message",
+                            tint = JarvisOnAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
         }
 
-        // Google Gemini-style Prompt Suggestion Strip above composer
+        // Quick Suggestion Chips (Section 12.7) when chat is empty
         if (uiState.messages.isEmpty()) {
             Row(
                 modifier = Modifier
@@ -295,34 +391,64 @@ fun JarvisChatScreen(
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                JarvisQuickChip("Create Video", Icons.Filled.Videocam) { onNavigateRoute(AgentRoute.STUDIO) }
-                JarvisQuickChip("Create Audio", Icons.Filled.AudioFile) { onNavigateRoute(AgentRoute.STUDIO) }
-                JarvisQuickChip("Create Image", Icons.Filled.AutoAwesome) { onNavigateRoute(AgentRoute.STUDIO) }
-                JarvisQuickChip("Search & Code", Icons.Filled.Public) { onSendMessage("What is today's top tech news and stock highlights?", null) }
-                JarvisQuickChip("Build Website", Icons.Filled.Apps) { onNavigateRoute(AgentRoute.STUDIO) }
-                JarvisQuickChip("Phone Control", Icons.Filled.PhoneAndroid) { onNavigateRoute(AgentRoute.PHONE_CONTROL) }
-                JarvisQuickChip("24/7 Virus Shield", Icons.Filled.Shield) { onNavigateRoute(AgentRoute.SECURITY) }
+                JarvisQuickChip("Family Guard", Icons.Filled.Face) { onNavigateRoute(AgentRoute.FAMILY_GUARD) }
+                JarvisQuickChip("Scan Object", Icons.Filled.QrCodeScanner) { onNavigateRoute(AgentRoute.VISION_SCANNER) }
+                JarvisQuickChip("Watch Hub", Icons.Filled.Watch) { onNavigateRoute(AgentRoute.WATCH_HUB) }
+                JarvisQuickChip("Call & Link Security", Icons.Filled.Shield) { onNavigateRoute(AgentRoute.SECURITY) }
+                JarvisQuickChip("Smart Reminder", Icons.Filled.AlarmAdd) { onNavigateRoute(AgentRoute.LIVE_VOICE) }
+                JarvisQuickChip("AI Studio", Icons.Filled.AutoAwesome) { onNavigateRoute(AgentRoute.STUDIO) }
             }
         }
 
-        // Google Gemini Floating Pill Composer
+        // Muse Pill Composer (+ | Message Jarvis | Mic | Live Waveform / Blue Send)
         Surface(
             color = JarvisSurface,
             border = BorderStroke(
                 1.dp,
                 when {
                     uiState.voicePhase == VoicePhase.COMMAND_LISTENING -> JarvisGold
-                    attachedBitmap != null -> JarvisCyan
+                    attachedBitmap != null -> JarvisMuseBlue
                     else -> JarvisBorder
                 }
             ),
             shape = RoundedCornerShape(28.dp),
             modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
                 .widthIn(max = 760.dp)
                 .fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                replyQuote?.let { quoted ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(JarvisSurfaceElevated)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Reply,
+                            contentDescription = null,
+                            tint = JarvisMuseBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = quoted.text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = JarvisTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { replyQuote = null }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel reply", tint = JarvisTextMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
                 attachedBitmap?.let { bmp ->
                     val attachedImage = remember(bmp) { bmp.asImageBitmap() }
                     Row(
@@ -334,208 +460,129 @@ fun JarvisChatScreen(
                             contentDescription = "Attached photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(12.dp))
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Image attached (J.A.R.V.I.S Vision)",
+                            text = "Image attached (Jarvis Vision)",
                             style = MaterialTheme.typography.labelMedium,
                             color = JarvisCyan,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = { attachedBitmap = null }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { attachedBitmap = null }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Filled.Close, contentDescription = "Remove image", tint = JarvisTextMuted)
                         }
                     }
                 }
 
-                // In-card mode chips (NUSU-style): Jarvis mode + Code mode
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 10.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = JarvisCyan.copy(alpha = 0.18f),
-                        modifier = Modifier.testTag("composer_chip_jarvis")
-                    ) {
-                        Text(
-                            text = "Jarvis",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = JarvisCyan,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = JarvisSurfaceElevated,
-                        modifier = Modifier
-                            .testTag("composer_chip_code")
-                            .clickable {
-                                if (inputText.isBlank()) inputText = "Write code for "
-                            }
-                    ) {
-                        Text(
-                            text = "<> Code",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = JarvisTextPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                // Exact Google Gemini 2-row Capsule Composer: text input above, action icons below
-                TextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    placeholder = {
-                        Text(
-                            text = "Message Jarvis",
-                            color = JarvisTextMuted,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    },
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (inputText.isNotBlank() || attachedBitmap != null) {
-                                onSendMessage(inputText, attachedBitmap)
-                                inputText = ""
-                                attachedBitmap = null
-                            }
-                        }
-                    ),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        focusedTextColor = JarvisTextPrimary,
-                        unfocusedTextColor = JarvisTextPrimary,
-                        cursorColor = JarvisCyan
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
-                        .testTag("chat_message_input")
-                )
-
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 6.dp, end = 10.dp, bottom = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
+                    // Left "+" Tools Sheet Button
+                    Surface(
+                        color = JarvisSurfaceElevated,
+                        shape = CircleShape,
                         onClick = { showQuickToolsSheet = true },
-                        modifier = Modifier.size(44.dp).testTag("chat_tools_button")
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("chat_tools_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = stringResource(R.string.chat_tools),
-                            tint = JarvisTextMuted
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.chat_tools),
+                                tint = JarvisTextPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
-                    IconButton(
-                        onClick = {
-                            photoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    // Middle "Message Jarvis" Pill TextField
+                    TextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        placeholder = {
+                            Text(
+                                text = "Message Jarvis",
+                                color = JarvisTextMuted,
+                                style = MaterialTheme.typography.bodyLarge
                             )
                         },
-                        modifier = Modifier.size(44.dp).testTag("chat_photo_attach_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PhotoLibrary,
-                            contentDescription = "Attach photo for J.A.R.V.I.S Vision",
-                            tint = JarvisTextMuted
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { cameraSnapLauncher.launch(null) },
-                        modifier = Modifier.size(44.dp).testTag("chat_camera_snap_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CameraAlt,
-                            contentDescription = "Snap photo via Camera",
-                            tint = JarvisTextMuted
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
+                        maxLines = 4,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { dispatchInput() }),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            focusedTextColor = JarvisTextPrimary,
+                            unfocusedTextColor = JarvisTextPrimary,
+                            cursorColor = JarvisMuseBlue
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("chat_message_input")
+                    )
 
                     val isVoiceLive = uiState.voicePhase == VoicePhase.COMMAND_LISTENING ||
                         uiState.voicePhase == VoicePhase.SPEAKING
+
+                    // Dictation Mic Button (Auto-detect Bangla / Hindi / English)
                     IconButton(
                         onClick = {
                             if (!uiState.micPermissionGranted) onRequestMicPermission() else onToggleLiveVoice()
                         },
-                        modifier = Modifier.size(44.dp).testTag("chat_voice_button")
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("chat_voice_button")
                     ) {
                         Icon(
                             imageVector = if (isVoiceLive) Icons.Filled.Stop else Icons.Filled.Mic,
                             contentDescription = stringResource(R.string.chat_voice_input),
-                            tint = if (isVoiceLive) JarvisGold else JarvisTextPrimary
+                            tint = if (isVoiceLive) JarvisGold else JarvisTextMuted,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
+                    // Right Action: Muse Blue Send Circle when text/image present, or Live Voice Waveform button
                     val canSend = inputText.isNotBlank() || attachedBitmap != null
-                    val isGenerating = uiState.isProcessing
                     Surface(
                         shape = CircleShape,
-                        color = Color.Transparent,
+                        color = when {
+                            canSend -> JarvisMuseBlue
+                            isVoiceLive -> JarvisGold
+                            else -> JarvisSurfaceElevated
+                        },
+                        onClick = {
+                            if (canSend) {
+                                dispatchInput()
+                            } else {
+                                onNavigateRoute(AgentRoute.LIVE_VOICE)
+                            }
+                        },
                         modifier = Modifier
                             .size(44.dp)
-                            .background(
-                                brush = if (!isGenerating && canSend) {
-                                    Brush.linearGradient(colors = listOf(JarvisGold, JarvisCyan))
-                                } else {
-                                    Brush.linearGradient(
-                                        colors = listOf(JarvisSurfaceElevated, JarvisSurfaceElevated)
-                                    )
-                                },
-                                shape = CircleShape
-                            )
                             .testTag("chat_send_button")
-                            .clickable {
-                                if (isGenerating) {
-                                    onStopGeneration()
-                                } else if (canSend) {
-                                    onSendMessage(inputText, attachedBitmap)
-                                    inputText = ""
-                                    attachedBitmap = null
-                                } else {
-                                    if (!uiState.micPermissionGranted) onRequestMicPermission() else onToggleLiveVoice()
-                                }
-                            }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            if (isGenerating) {
-                                Icon(
-                                    imageVector = Icons.Filled.Stop,
-                                    contentDescription = "Stop generating",
-                                    tint = JarvisTextPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            } else if (canSend) {
+                            if (canSend) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
                                     contentDescription = stringResource(R.string.chat_send),
-                                    tint = JarvisNavy,
+                                    tint = JarvisOnAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                             } else {
-                                JarvisHologramOrb(
-                                    size = 28.dp,
-                                    activeGold = true,
-                                    voiceRmsLevel = if (isVoiceLive) uiState.voiceRmsLevel else 0f
+                                Icon(
+                                    imageVector = Icons.Filled.GraphicEq,
+                                    contentDescription = "Open Live Agent Mode",
+                                    tint = if (isVoiceLive) JarvisNavy else JarvisTextPrimary,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -545,6 +592,7 @@ fun JarvisChatScreen(
         }
     }
 
+    // Composer "+" Tools Sheet (Section 12.4)
     if (showQuickToolsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showQuickToolsSheet = false },
@@ -554,29 +602,47 @@ fun JarvisChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "J.A.R.V.I.S // Full Phone & AI Tools",
+                    text = "Jarvis Tools & Vision",
                     style = MaterialTheme.typography.titleMedium,
-                    color = JarvisGold
+                    fontWeight = FontWeight.Bold,
+                    color = JarvisTextPrimary
                 )
-                QuickSheetItem(Icons.Filled.PhoneAndroid, "Full Phone Control & Live CameraX") {
+                QuickSheetItem(Icons.Filled.QrCodeScanner, "Camera Vision (Product, Food & Label Scan)") {
                     showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.PHONE_CONTROL)
+                    onNavigateRoute(AgentRoute.VISION_SCANNER)
                 }
-                QuickSheetItem(Icons.Filled.AutoAwesome, "AI Studio (Image Gen, Web Builder, Prices)") {
+                QuickSheetItem(Icons.Filled.Face, "Family Identity Guard & Alarm") {
                     showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.STUDIO)
+                    onNavigateRoute(AgentRoute.FAMILY_GUARD)
                 }
-                QuickSheetItem(Icons.Filled.PhotoLibrary, "Upload Photo for Privacy-Safe Vision") {
+                QuickSheetItem(Icons.Filled.PhotoLibrary, "Upload Photo / Document for Vision") {
                     showQuickToolsSheet = false
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
-                QuickSheetItem(Icons.Filled.CameraAlt, "Snap Camera Photo for Vision Scan") {
+                QuickSheetItem(Icons.Filled.CameraAlt, "Snap Camera Photo for Chat") {
                     showQuickToolsSheet = false
                     cameraSnapLauncher.launch(null)
+                }
+                QuickSheetItem(Icons.Filled.AutoAwesome, "App/Web Builder & Media Studio") {
+                    showQuickToolsSheet = false
+                    onNavigateRoute(AgentRoute.STUDIO)
+                }
+                QuickSheetItem(Icons.Filled.RecordVoiceOver, "Live Agent Mode & Smart Reminders") {
+                    showQuickToolsSheet = false
+                    onNavigateRoute(AgentRoute.LIVE_VOICE)
+                }
+                QuickSheetItem(Icons.Filled.Watch, "Universal Watch & Fitband Hub") {
+                    showQuickToolsSheet = false
+                    onNavigateRoute(AgentRoute.WATCH_HUB)
+                }
+                QuickSheetItem(Icons.Filled.PhoneAndroid, "Full Phone Control & Live CameraX") {
+                    showQuickToolsSheet = false
+                    onNavigateRoute(AgentRoute.PHONE_CONTROL)
                 }
                 QuickSheetItem(Icons.Filled.AccountBalance, "Airbnb & Bank Account Vault") {
                     showQuickToolsSheet = false
@@ -586,23 +652,112 @@ fun JarvisChatScreen(
                     showQuickToolsSheet = false
                     onNavigateRoute(AgentRoute.SMART_HOME)
                 }
-                QuickSheetItem(Icons.Filled.GraphicEq, "Agent & Live Voice Clarity Check") {
-                    showQuickToolsSheet = false
-                    onSendMessage("Check voice", null)
-                }
-                QuickSheetItem(Icons.Filled.Shield, "Cybersecurity & Scam Shield") {
+                QuickSheetItem(Icons.Filled.Shield, "Cybersecurity, Call & Notification Guard") {
                     showQuickToolsSheet = false
                     onNavigateRoute(AgentRoute.SECURITY)
                 }
-                QuickSheetItem(Icons.Filled.Queue, "Persistent Task Queue (${uiState.pendingTaskCount})") {
+                QuickSheetItem(Icons.Filled.Queue, "Tasks & Offline Queue (${uiState.pendingTaskCount})") {
                     showQuickToolsSheet = false
                     onNavigateRoute(AgentRoute.QUEUE)
                 }
-                QuickSheetItem(Icons.Filled.Bluetooth, "Bluetooth & Wi-Fi Scanner") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.BLUETOOTH)
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Long-Press Reaction & Message Actions Sheet (Section 2 & 8)
+    actionTargetMessage?.let { target ->
+        ModalBottomSheet(
+            onDismissRequest = { actionTargetMessage = null },
+            containerColor = JarvisSurface,
+            contentColor = JarvisTextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf("❤️", "👍", "🔥", "👏", "🤯").forEach { emoji ->
+                        val active = messageReactions[target.id] == emoji
+                        Surface(
+                            color = if (active) JarvisMuseBlue.copy(alpha = 0.25f) else JarvisSurfaceElevated,
+                            border = BorderStroke(1.dp, if (active) JarvisMuseBlue else JarvisBorder),
+                            shape = CircleShape,
+                            onClick = {
+                                if (active) messageReactions.remove(target.id) else messageReactions[target.id] = emoji
+                                actionTargetMessage = null
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(text = emoji, fontSize = 20.sp)
+                            }
+                        }
+                    }
+                }
+                QuickSheetItem(Icons.AutoMirrored.Filled.Reply, "Reply") {
+                    replyQuote = target
+                    actionTargetMessage = null
+                }
+                QuickSheetItem(Icons.Filled.ContentCopy, "Copy Text") {
+                    clipboard.setText(AnnotatedString(target.text))
+                    actionTargetMessage = null
+                }
+                QuickSheetItem(Icons.AutoMirrored.Filled.VolumeUp, "Read Aloud") {
+                    onSpeakMessage(target.text)
+                    actionTargetMessage = null
                 }
                 Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+    }
+
+    artifactPreviewContent?.let { artifactCode ->
+        ModalBottomSheet(
+            onDismissRequest = { artifactPreviewContent = null },
+            containerColor = JarvisSurface,
+            contentColor = JarvisTextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Code, contentDescription = null, tint = JarvisCyan)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Artifact Preview", style = MaterialTheme.typography.titleMedium, color = JarvisTextPrimary, modifier = Modifier.weight(1f))
+                    Button(
+                        onClick = { clipboard.setText(AnnotatedString(artifactCode)) },
+                        colors = ButtonDefaults.buttonColors(containerColor = JarvisMuseBlue, contentColor = JarvisOnAccent),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("Copy Code")
+                    }
+                }
+                Surface(
+                    color = JarvisSurfaceElevated,
+                    border = BorderStroke(1.dp, JarvisBorder),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                ) {
+                    Text(
+                        text = artifactCode,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = JarvisTextPrimary,
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(14.dp)
+                    )
+                }
             }
         }
     }
@@ -610,7 +765,7 @@ fun JarvisChatScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JarvisReplicaWelcomeCanvas(
+private fun JarvisMuseWelcomeCanvas(
     uiState: JarvisAgentUiState,
     voiceRmsProvider: () -> Float,
     onPromptClick: (String) -> Unit,
@@ -621,106 +776,166 @@ private fun JarvisReplicaWelcomeCanvas(
     onGrantPermissions: () -> Unit,
     onGrantCameraAndMic: () -> Unit
 ) {
-    val orbGold = uiState.isProcessing ||
-        uiState.voicePhase == VoicePhase.COMMAND_LISTENING ||
-        uiState.voicePhase == VoicePhase.SPEAKING ||
-        uiState.edgeBorderMode
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .widthIn(max = 760.dp),
-        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 28.dp),
-        horizontalAlignment = Alignment.Start,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .size(112.dp)
+                        .clip(CircleShape)
                         .clickable(onClick = onOrbTap)
                         .testTag("welcome_jarvis_orb")
                 ) {
-                    JarvisHologramOrb(
-                        size = 86.dp,
-                        activeGold = uiState.isProcessing ||
-                            uiState.voicePhase == VoicePhase.COMMAND_LISTENING ||
-                            uiState.voicePhase == VoicePhase.SPEAKING,
+                    JarvisUnifiedAvatar(
+                        state = uiState.avatarState,
+                        baseSize = 96.dp,
+                        avatarStyle = uiState.settings.avatarStyle,
+                        robotShape = uiState.settings.robotHeadShape,
+                        animationMode = uiState.settings.avatarAnimationMode,
+                        sizeOption = uiState.settings.avatarSize,
                         voiceRmsProvider = {
-                            if (uiState.voicePhase == VoicePhase.COMMAND_LISTENING) voiceRmsProvider() else 0f
+                            if (uiState.voicePhase == VoicePhase.COMMAND_LISTENING ||
+                                uiState.voicePhase == VoicePhase.SPEAKING
+                            ) {
+                                voiceRmsProvider()
+                            } else 0f
                         }
                     )
                 }
-                Spacer(modifier = Modifier.width(16.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 val greetingName = uiState.signedInDisplayName
                     ?.trim()
                     ?.split(" ")
                     ?.firstOrNull()
                     ?.takeIf { it.isNotBlank() }
-                Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (greetingName != null) "Hello, $greetingName" else stringResource(R.string.chat_welcome_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = JarvisTextPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Your personal AI agent is ready to plan and act, ${uiState.settings.addressName}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = JarvisTextMuted
+                )
+            }
+        }
+
+        item {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                HudStatusChip(
+                    text = if (uiState.isOnline && !uiState.settings.offlineIsolationMode) "Online Core" else "Offline Core",
+                    color = if (uiState.isOnline) JarvisEmerald else JarvisCyan
+                )
+                HudStatusChip(
+                    text = "Wake \"${uiState.settings.wakeWord}\" ${if (uiState.settings.wakeWordEnabled) "ON" else "OFF"}",
+                    color = if (uiState.settings.wakeWordEnabled) JarvisEmerald else JarvisTextMuted,
+                    onClick = onToggleWakeWord
+                )
+                HudStatusChip(
+                    text = if (uiState.edgeBorderMode) "Edge Light: ON" else "Edge Light: Auto",
+                    color = if (uiState.edgeBorderMode) JarvisGold else JarvisTextMuted,
+                    onClick = onToggleEdgeBorder
+                )
+                val threatCount = uiState.shieldState.report.highRiskApps.size
+                HudStatusChip(
+                    text = if (threatCount > 0) "Threat Alert: $threatCount" else "Shield: ${uiState.shieldState.report.overallScore}%",
+                    color = if (threatCount > 0) JarvisAlertRed else JarvisEmerald,
+                    onClick = { onNavigateRoute(AgentRoute.SECURITY) }
+                )
+                HudStatusChip(
+                    text = "Tasks (${uiState.pendingTaskCount})",
+                    color = if (uiState.pendingTaskCount > 0) JarvisMuseBlue else JarvisTextMuted,
+                    onClick = { onNavigateRoute(AgentRoute.QUEUE) }
+                )
+            }
+        }
+
+        if (!uiState.cameraPermissionGranted || !uiState.micPermissionGranted) {
+            item {
+                    Button(
+                    onClick = onGrantCameraAndMic,
+                    colors = ButtonDefaults.buttonColors(containerColor = JarvisMuseBlue, contentColor = JarvisOnAccent),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("welcome_grant_camera_mic_button")
+                ) {
+                    Text("Grant Camera & Microphone Access", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (!uiState.wirelessPermissionsGranted) {
+            item {
+                OutlinedButton(
+                    onClick = onGrantPermissions,
+                    border = BorderStroke(1.dp, JarvisBorder),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("welcome_grant_permissions_button")
+                ) {
                     Text(
-                        text = if (greetingName != null) "Hello, $greetingName" else stringResource(R.string.chat_welcome_title),
-                        style = TextStyle(
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            brush = Brush.linearGradient(
-                                colors = listOf(Color(0xFFFFF59D), JarvisGold, Color(0xFFFFB74D))
-                            )
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Your Personal AI Agent & Assistant — Ready to plan & act",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = JarvisTextMuted
+                        text = stringResource(R.string.chat_grant_wireless),
+                        color = JarvisCyan,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
 
         item {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                WelcomeSuggestionChip(
-                    text = "Latest news today",
-                    onClick = { onPromptClick("What is the latest news today?") }
-                )
-                WelcomeSuggestionChip(
-                    text = "Scan my phone",
+                JarvisSuggestionRow(
+                    icon = Icons.Filled.Shield,
+                    title = "Scan phone for threats, phishing links & battery health",
                     onClick = { onPromptClick("Scan phone for virus and check battery") }
                 )
-                WelcomeSuggestionChip(
-                    text = "Write a short poem",
-                    onClick = { onPromptClick("Write a short poem about the morning") }
+                JarvisSuggestionRow(
+                    icon = Icons.Filled.Watch,
+                    title = "Open Universal Watch & Fitband Hub (Vitals & Remote)",
+                    onClick = { onNavigateRoute(AgentRoute.WATCH_HUB) }
+                )
+                JarvisSuggestionRow(
+                    icon = Icons.Filled.Face,
+                    title = "Family Identity Guard & Intruder Alarm",
+                    onClick = { onNavigateRoute(AgentRoute.FAMILY_GUARD) }
+                )
+                JarvisSuggestionRow(
+                    icon = Icons.Filled.QrCodeScanner,
+                    title = "Product, Food & Medicine Vision Scanner",
+                    onClick = { onNavigateRoute(AgentRoute.VISION_SCANNER) }
+                )
+                JarvisSuggestionRow(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "Generate studio image, video or interactive website",
+                    onClick = { onNavigateRoute(AgentRoute.STUDIO) }
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun WelcomeSuggestionChip(
-    text: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        color = JarvisSurface,
-        border = BorderStroke(1.dp, JarvisBorder),
-        shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.testTag("welcome_suggestion_chip")
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = JarvisTextPrimary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-        )
     }
 }
 
@@ -733,18 +948,25 @@ private fun JarvisSuggestionRow(
     Surface(
         color = JarvisSurface,
         border = BorderStroke(1.dp, JarvisBorder),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+        shape = RoundedCornerShape(22.dp),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = JarvisCyan, modifier = Modifier.size(20.dp))
+            Surface(
+                color = JarvisSurfaceElevated,
+                shape = CircleShape,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = JarvisMuseBlue, modifier = Modifier.size(18.dp))
+                }
+            }
             Spacer(modifier = Modifier.width(12.dp))
-            Text(text = title, style = MaterialTheme.typography.bodyLarge, color = JarvisTextPrimary)
+            Text(text = title, style = MaterialTheme.typography.bodyMedium, color = JarvisTextPrimary)
         }
     }
 }
@@ -759,47 +981,57 @@ private fun JarvisQuickChip(
         color = JarvisSurface,
         border = BorderStroke(1.dp, JarvisBorder),
         shape = RoundedCornerShape(999.dp),
-        modifier = Modifier.clickable(onClick = onClick)
+        onClick = onClick
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = JarvisCyan, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = JarvisCyan, modifier = Modifier.size(15.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(text = label, style = MaterialTheme.typography.labelMedium, color = JarvisTextPrimary)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun JarvisChatMessageItem(
+private fun JarvisMuseChatMessageItem(
     message: AgentMessage,
+    settings: JarvisSettings,
+    globalAvatarState: JarvisAvatarState,
+    reaction: String?,
+    onDoubleTapHeart: () -> Unit,
+    onLongPress: () -> Unit,
     onCopy: () -> Unit,
     onSpeak: () -> Unit,
+    onReply: () -> Unit,
+    onQuickPrompt: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
-    onShortcut: (AgentActionShortcut) -> Unit,
-    onRegenerate: (() -> Unit)? = null,
-    onRetry: (() -> Unit)? = null,
-    onFeedback: ((Boolean) -> Unit)? = null,
-    feedback: Boolean? = null,
-    showRegenerate: Boolean = false
+    onOpenArtifact: (String) -> Unit,
+    onShortcut: (AgentActionShortcut) -> Unit
 ) {
+    var traceExpanded by remember(message.id) { mutableStateOf(false) }
     val context = LocalContext.current
+
     if (message.sender == MessageSender.USER) {
-        Column(
+        // Muse Right-Aligned Blue User Bubble with Optional Corner Reaction Badge
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.End
+            horizontalArrangement = Arrangement.End
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
+            Box(contentAlignment = Alignment.BottomEnd) {
                 Surface(
-                    color = JarvisSurfaceElevated,
-                    shape = RoundedCornerShape(22.dp, 22.dp, 6.dp, 22.dp),
-                    modifier = Modifier.widthIn(max = 320.dp)
+                    color = JarvisMuseBlue,
+                    shape = RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp),
+                    modifier = Modifier
+                        .widthIn(max = 310.dp)
+                        .padding(bottom = if (reaction != null) 8.dp else 0.dp)
+                        .clip(RoundedCornerShape(24.dp, 24.dp, 6.dp, 24.dp))
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = onLongPress
+                        )
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                         message.attachedBitmap?.let { bmp ->
@@ -811,281 +1043,365 @@ private fun JarvisChatMessageItem(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(150.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                         }
                         Text(
                             text = message.text,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = JarvisTextPrimary
+                            color = JarvisOnAccent
                         )
                     }
                 }
+                if (reaction != null) {
+                    ReactionCornerBadge(reaction = reaction)
+                }
             }
-            // B20: timestamps on user messages too.
-            Text(
-                text = remember(message.timestampMillis) {
-                    SimpleDateFormat("h:mm a", Locale.getDefault())
-                        .format(Date(message.timestampMillis))
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = JarvisTextMuted,
-                modifier = Modifier.padding(top = 4.dp, end = 4.dp)
-            )
         }
     } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Top
-        ) {
-            Box(modifier = Modifier.padding(top = 2.dp)) {
-                JarvisHologramOrb(
-                    size = 26.dp,
-                    activeGold = message.isStreaming,
-                    animate = message.isStreaming,
-                    voiceRmsLevel = if (message.isStreaming) 0.45f else 0f
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "J.A.R.V.I.S",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = JarvisGold
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = JarvisSurface,
-                        border = BorderStroke(1.dp, JarvisBorder),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = if (message.isStreaming) "${message.engineRoute.badgeLabel} • Streaming" else message.engineRoute.badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = JarvisTextMuted,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = remember(message.timestampMillis) {
-                            SimpleDateFormat("h:mm a", Locale.getDefault())
-                                .format(Date(message.timestampMillis))
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = JarvisTextMuted
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+        // Muse Full-Width Dark Gray Rounded Agent Card (24dp corners)
+        val isSecurityAlert = message.isError ||
+            message.text.contains("phishing", ignoreCase = true) ||
+            message.text.contains("intruder", ignoreCase = true) ||
+            message.text.contains("scam", ignoreCase = true)
+        val cardBorderColor = if (isSecurityAlert) JarvisAlertRed.copy(alpha = 0.75f) else JarvisBorder
+        val msgAvatarState = when {
+            isSecurityAlert -> JarvisAvatarState.ERROR
+            message.isStreaming && message.agentSteps.isNotEmpty() -> JarvisAvatarState.WORKING
+            message.isStreaming && (message.engineRoute == AiEngineRoute.GEMINI_RESEARCH || message.engineRoute == AiEngineRoute.LIVE_DISCOVERY) ->
+                JarvisAvatarState.SEARCHING
+            message.isStreaming -> JarvisAvatarState.THINKING
+            else -> globalAvatarState
+        }
 
-                val videoPath = message.attachedVideoPath
-                if (!videoPath.isNullOrBlank()) {
-                    JarvisVideoPlayerCard(
-                        videoPath = videoPath,
-                        title = message.mediaTitle ?: "J.A.R.V.I.S AI Video",
-                        subtitle = null,
-                        thumbnail = message.attachedBitmap,
-                        onShare = {
-                            JarvisMediaComposer.createShareFileIntent(context, videoPath, "video/mp4", message.mediaTitle ?: "AI Video")
-                                ?.let { context.startActivity(Intent.createChooser(it, "Share AI Video")) }
-                        }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                color = JarvisSurface,
+                border = BorderStroke(1.dp, cardBorderColor),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = if (reaction != null) 8.dp else 0.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onDoubleClick = onDoubleTapHeart,
+                        onLongClick = onLongPress
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                } else {
-                    message.attachedBitmap?.let { bmp ->
-                        val generatedImage = remember(bmp) { bmp.asImageBitmap() }
-                        Image(
-                            bitmap = generatedImage,
-                            contentDescription = "Generated image",
-                            contentScale = ContentScale.FillWidth,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        JarvisUnifiedAvatar(
+                            state = msgAvatarState,
+                            baseSize = 22.dp,
+                            avatarStyle = settings.avatarStyle,
+                            robotShape = settings.robotHeadShape,
+                            animationMode = settings.avatarAnimationMode,
+                            sizeOption = settings.avatarSize,
+                            voiceRmsProvider = { if (message.isStreaming) 0.45f else 0f }
+                        )
+                        Text(
+                            text = "Jarvis",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSecurityAlert) JarvisAlertRed else JarvisTextPrimary
+                        )
+                        Surface(
+                            color = JarvisSurfaceElevated,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = if (message.isStreaming) "${message.engineRoute.badgeLabel} • Working…" else message.engineRoute.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = JarvisTextMuted,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val videoPath = message.attachedVideoPath
+                    if (!videoPath.isNullOrBlank()) {
+                        JarvisVideoPlayerCard(
+                            videoPath = videoPath,
+                            title = message.mediaTitle ?: "Jarvis AI Video",
+                            subtitle = null,
+                            thumbnail = message.attachedBitmap,
+                            onShare = {
+                                JarvisMediaComposer.createShareFileIntent(context, videoPath, "video/mp4", message.mediaTitle ?: "AI Video")
+                                    ?.let { context.startActivity(Intent.createChooser(it, "Share AI Video")) }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else {
+                        message.attachedBitmap?.let { bmp ->
+                            val generatedImage = remember(bmp) { bmp.asImageBitmap() }
+                            Image(
+                                bitmap = generatedImage,
+                                contentDescription = "Generated image",
+                                contentScale = ContentScale.FillWidth,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+
+                    val audioPath = message.attachedAudioPath
+                    if (!audioPath.isNullOrBlank()) {
+                        JarvisAudioPlayerCard(
+                            audioPath = audioPath,
+                            title = message.mediaTitle ?: "Jarvis AI Audio",
+                            subtitle = null,
+                            onShare = {
+                                JarvisMediaComposer.createShareFileIntent(context, audioPath, "audio/wav", message.mediaTitle ?: "AI Audio")
+                                    ?.let { context.startActivity(Intent.createChooser(it, "Share AI Audio")) }
+                            }
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                     }
-                }
 
-                val audioPath = message.attachedAudioPath
-                if (!audioPath.isNullOrBlank()) {
-                    JarvisAudioPlayerCard(
-                        audioPath = audioPath,
-                        title = message.mediaTitle ?: "J.A.R.V.I.S AI Audio",
-                        subtitle = null,
-                        onShare = {
-                            JarvisMediaComposer.createShareFileIntent(context, audioPath, "audio/wav", message.mediaTitle ?: "AI Audio")
-                                ?.let { context.startActivity(Intent.createChooser(it, "Share AI Audio")) }
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-
-                if (message.agentSteps.isNotEmpty()) {
-                    Surface(
-                        color = JarvisSurfaceElevated,
-                        border = BorderStroke(1.dp, JarvisCyan.copy(alpha = 0.4f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                            .testTag("agent_steps_trace_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                    if (message.agentSteps.isNotEmpty()) {
+                        Surface(
+                            color = JarvisSurfaceElevated,
+                            border = BorderStroke(1.dp, JarvisBorder),
+                            shape = RoundedCornerShape(16.dp),
+                            onClick = { traceExpanded = !traceExpanded },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                                .testTag("agent_steps_trace_card")
                         ) {
-                            Text(
-                                text = "Plan • ${message.agentSteps.size} step(s) done",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = JarvisCyan,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            message.agentSteps.forEach { step ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        tint = JarvisEmerald,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = step,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = JarvisTextMuted
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (message.isError || message.text.isBlank()) {
-                    Text(
-                        text = message.text.ifBlank { "Thinking…" },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (message.isError) JarvisAlertRed else JarvisTextMuted
-                    )
-                } else {
-                    Markdown(
-                        content = message.text,
-                        colors = markdownColor(text = JarvisTextPrimary)
-                    )
-                }
-
-                if (message.groundingLinks.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        message.groundingLinks.forEach { (title, url) ->
-                            Surface(
-                                color = JarvisSurface,
-                                border = BorderStroke(1.dp, JarvisCyan.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.clickable { onOpenUrl(url) }
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = title.take(28),
+                                        text = "Thought Process / Steps (${message.agentSteps.size})",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = JarvisCyan
+                                        color = JarvisCyan,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
                                     Icon(
-                                        imageVector = Icons.Filled.OpenInNew,
-                                        contentDescription = "Open source link",
+                                        imageVector = if (traceExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = "Toggle thought process",
                                         tint = JarvisCyan,
-                                        modifier = Modifier.size(12.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                }
+                                AnimatedVisibility(visible = traceExpanded) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        message.agentSteps.forEach { step ->
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = null,
+                                                    tint = JarvisEmerald,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = step,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = JarvisTextMuted
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                message.actionShortcut?.let { shortcut ->
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = { onShortcut(shortcut) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = JarvisSurfaceElevated,
-                            contentColor = JarvisCyan
-                        ),
-                        border = BorderStroke(1.dp, JarvisCyan.copy(alpha = 0.55f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text(text = shortcut.label, style = MaterialTheme.typography.labelMedium)
+                    val boldColor = JarvisTextPrimary
+                    val formattedText = remember(message.text, boldColor) {
+                        formatMuseMarkdownText(message.text.ifBlank { "Working…" }, boldColor)
                     }
-                }
+                    Text(
+                        text = formattedText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (message.isError) JarvisAlertRed else JarvisTextPrimary
+                    )
 
-                // B20: copy / speak / regenerate / retry / thumbs up-down.
-                if (!message.isStreaming && message.text.isNotBlank()) {
-                    Row(modifier = Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.Filled.ContentCopy,
-                                contentDescription = stringResource(R.string.chat_copy),
-                                tint = JarvisTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
+                    if (message.text.contains("```", ignoreCase = true) || message.text.contains("<html", ignoreCase = true)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { onOpenArtifact(message.text) },
+                            border = BorderStroke(1.dp, JarvisGold.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Icon(Icons.Filled.Code, contentDescription = null, tint = JarvisGold, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Inspect Code / Artifact", color = JarvisGold)
                         }
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = stringResource(R.string.chat_speak),
-                                tint = JarvisTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
+                    }
+
+                    if (message.groundingLinks.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            message.groundingLinks.forEachIndexed { idx, (title, url) ->
+                                Surface(
+                                    color = JarvisSurfaceElevated,
+                                    border = BorderStroke(1.dp, JarvisBorder),
+                                    shape = RoundedCornerShape(999.dp),
+                                    onClick = { onOpenUrl(url) }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "[${idx + 1}] ${title.take(26)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = JarvisCyan
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = "Open source link",
+                                            tint = JarvisCyan,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        if (message.isError && onRetry != null) {
-                            IconButton(onClick = onRetry, modifier = Modifier.size(40.dp)) {
+                    }
+
+                    // Muse Options Widget Pill Buttons (one-tap contextual actions without blocking approvals)
+                    message.actionShortcut?.let { shortcut ->
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { onShortcut(shortcut) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = JarvisMuseBlue,
+                                    contentColor = JarvisOnAccent
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(42.dp)
+                            ) {
+                                Text(
+                                    text = shortcut.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onQuickPrompt("Explain next steps for ${shortcut.label}") },
+                                border = BorderStroke(1.dp, JarvisBorder),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(42.dp)
+                            ) {
+                                Text("Explain more", color = JarvisTextPrimary, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    if (!message.isStreaming && message.text.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(onClick = onCopy, modifier = Modifier.size(40.dp)) {
                                 Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Retry",
-                                    tint = JarvisGold,
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = stringResource(R.string.chat_copy),
+                                    tint = JarvisTextMuted,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                        } else if (showRegenerate && onRegenerate != null) {
-                            IconButton(onClick = onRegenerate, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = onSpeak, modifier = Modifier.size(40.dp)) {
                                 Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Regenerate response",
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = stringResource(R.string.chat_speak),
+                                    tint = JarvisTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(onClick = onReply, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Reply,
+                                    contentDescription = "Reply to message",
                                     tint = JarvisTextMuted,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
-                        if (!message.isError && onFeedback != null) {
-                            IconButton(onClick = { onFeedback(true) }, modifier = Modifier.size(40.dp)) {
-                                Icon(
-                                    imageVector = Icons.Filled.ThumbUp,
-                                    contentDescription = "Good response",
-                                    tint = if (feedback == true) JarvisEmerald else JarvisTextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            IconButton(onClick = { onFeedback(false) }, modifier = Modifier.size(40.dp)) {
-                                Icon(
-                                    imageVector = Icons.Filled.ThumbDown,
-                                    contentDescription = "Bad response",
-                                    tint = if (feedback == false) JarvisAlertRed else JarvisTextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }
+
+            if (reaction != null) {
+                ReactionCornerBadge(
+                    reaction = reaction,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 12.dp)
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun ReactionCornerBadge(
+    reaction: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = JarvisSurfaceElevated,
+        border = BorderStroke(1.dp, JarvisBorder),
+        shape = CircleShape,
+        shadowElevation = 4.dp,
+        modifier = modifier
+    ) {
+        Text(
+            text = reaction,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
+
+private fun formatMuseMarkdownText(raw: String, boldColor: Color): AnnotatedString = buildAnnotatedString {
+    val normalized = raw
+        .replace(Regex("(?m)^\\s*[-*]\\s+"), "• ")
+    var idx = 0
+    while (idx < normalized.length) {
+        val boldStart = normalized.indexOf("**", idx)
+        if (boldStart == -1) {
+            append(normalized.substring(idx))
+            break
+        }
+        val boldEnd = normalized.indexOf("**", boldStart + 2)
+        if (boldEnd == -1) {
+            append(normalized.substring(idx))
+            break
+        }
+        if (boldStart > idx) {
+            append(normalized.substring(idx, boldStart))
+        }
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+            append(normalized.substring(boldStart + 2, boldEnd))
+        }
+        idx = boldEnd + 2
     }
 }
 
@@ -1107,7 +1423,7 @@ private fun LiveVoiceHudStrip(
             "Listening via SpeechRecognizer — Speak a command, Sir…"
         voiceNotice != null -> voiceNotice
         voicePhase == VoicePhase.SPEAKING -> "Speaking… Tap mic or orb to interrupt"
-        voicePhase == VoicePhase.WAKE_LISTENING -> "Wake Word Active: Say \"$wakeWord\""
+        voicePhase == VoicePhase.WAKE_LISTENING || wakeWordEnabled -> "Wake Word Active: Say \"$wakeWord\""
         else -> ""
     }
     if (label.isBlank()) return
@@ -1122,12 +1438,12 @@ private fun LiveVoiceHudStrip(
     Surface(
         color = JarvisSurface,
         border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
+        onClick = onTapInterrupt,
         modifier = Modifier
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
             .widthIn(max = 760.dp)
             .fillMaxWidth()
-            .clickable(onClick = onTapInterrupt)
             .testTag("live_voice_hud_strip")
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -1136,23 +1452,25 @@ private fun LiveVoiceHudStrip(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(text = label, style = MaterialTheme.typography.bodySmall, color = tint, modifier = Modifier.weight(1f))
                 if (voiceNotice != null && voicePhase != VoicePhase.COMMAND_LISTENING) {
-                    IconButton(onClick = onDismissNotice, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onDismissNotice, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "Dismiss notice", tint = JarvisTextMuted)
                     }
                 }
             }
             if (voicePhase == VoicePhase.COMMAND_LISTENING) {
                 Spacer(modifier = Modifier.height(6.dp))
+                val waveTrackColor = JarvisSurfaceElevated
+                val waveFillColor = JarvisGold
                 androidx.compose.foundation.Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(3.dp)
                         .clip(RoundedCornerShape(999.dp))
                 ) {
-                    drawRect(color = JarvisSurfaceElevated)
+                    drawRect(color = waveTrackColor)
                     val fraction = (0.15f + rmsProvider() * 0.85f).coerceIn(0.15f, 1f)
                     drawRect(
-                        color = JarvisGold,
+                        color = waveFillColor,
                         size = size.copy(width = size.width * fraction)
                     )
                 }
@@ -1170,16 +1488,15 @@ private fun QuickSheetItem(
     Surface(
         color = JarvisSurfaceElevated,
         border = BorderStroke(1.dp, JarvisBorder),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+        shape = RoundedCornerShape(18.dp),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(imageVector = icon, contentDescription = null, tint = JarvisCyan)
+            Icon(imageVector = icon, contentDescription = null, tint = JarvisMuseBlue)
             Spacer(modifier = Modifier.width(12.dp))
             Text(text = label, style = MaterialTheme.typography.bodyLarge, color = JarvisTextPrimary)
         }
@@ -1203,6 +1520,70 @@ private fun HudStatusChip(
             style = MaterialTheme.typography.labelSmall,
             color = color,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFFFFFFF, widthDp = 412, heightDp = 892, name = "Chat - Light Mode")
+@Composable
+fun JarvisChatLightPreview() {
+    JarvisTheme(themeMode = AppThemeMode.LIGHT) {
+        val sampleState = JarvisAgentUiState(
+            signedInDisplayName = "Arafat",
+            isOnline = true,
+            micPermissionGranted = true,
+            cameraPermissionGranted = true,
+            messages = listOf(
+                AgentMessage(sender = MessageSender.USER, text = "Hey Jarvis, run a quick system check."),
+                AgentMessage(sender = MessageSender.ASSISTANT, text = "All systems nominal, Sir. Monochrome Light theme active with purple robot telemetry.")
+            ),
+            settings = JarvisSettings(addressName = "Sir", themeMode = AppThemeMode.LIGHT)
+        )
+        JarvisChatScreen(
+            uiState = sampleState,
+            onSendMessage = { _, _ -> },
+            onSpeakMessage = {},
+            onToggleLiveVoice = {},
+            onToggleWakeWord = {},
+            onToggleEdgeBorder = {},
+            onNavigateRoute = {},
+            onOpenUrl = {},
+            onRequestWirelessPermissions = {},
+            onRequestMicPermission = {},
+            onRequestCameraAndMicPermission = {},
+            onDismissVoiceNotice = {}
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF000000, widthDp = 412, heightDp = 892, name = "Chat - Dark Mode")
+@Composable
+fun JarvisChatDarkPreview() {
+    JarvisTheme(themeMode = AppThemeMode.DARK) {
+        val sampleState = JarvisAgentUiState(
+            signedInDisplayName = "Arafat",
+            isOnline = true,
+            micPermissionGranted = true,
+            cameraPermissionGranted = true,
+            messages = listOf(
+                AgentMessage(sender = MessageSender.USER, text = "Hey Jarvis, run a quick system check."),
+                AgentMessage(sender = MessageSender.ASSISTANT, text = "All systems nominal, Sir. Monochrome Dark theme active with purple robot telemetry.")
+            ),
+            settings = JarvisSettings(addressName = "Sir", themeMode = AppThemeMode.DARK)
+        )
+        JarvisChatScreen(
+            uiState = sampleState,
+            onSendMessage = { _, _ -> },
+            onSpeakMessage = {},
+            onToggleLiveVoice = {},
+            onToggleWakeWord = {},
+            onToggleEdgeBorder = {},
+            onNavigateRoute = {},
+            onOpenUrl = {},
+            onRequestWirelessPermissions = {},
+            onRequestMicPermission = {},
+            onRequestCameraAndMicPermission = {},
+            onDismissVoiceNotice = {}
         )
     }
 }

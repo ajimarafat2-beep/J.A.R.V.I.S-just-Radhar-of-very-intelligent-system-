@@ -130,9 +130,7 @@ fun JarvisAuthScreen(
                 style = TextStyle(
                     fontSize = 36.sp,
                     fontWeight = FontWeight.Bold,
-                    brush = Brush.linearGradient(
-                        colors = listOf(JarvisCyanDim, JarvisGold, Color(0xFFFFB74D))
-                    )
+                    color = JarvisTextPrimary
                 )
             )
             Spacer(modifier = Modifier.height(6.dp))

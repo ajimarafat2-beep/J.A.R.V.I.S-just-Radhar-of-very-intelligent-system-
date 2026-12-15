@@ -1,0 +1,2214 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Mic, MicOff, Send, Shield, ShieldAlert, Eye,
+  Cpu, Database, Sparkles, Settings, Wifi, WifiOff,
+  Camera, CheckCircle2, AlertTriangle, Clock, Volume2, VolumeX,
+  Activity, Brain, User, Terminal, Lock, X, Plus, Menu,
+  MessageSquare, Square, AudioWaveform,
+  Users, KeyRound, Sliders, RefreshCw, BellRing, ScanFace,
+  Watch, Heart, Footprints, Moon, Flame, Droplets, Bluetooth,
+  BatteryCharging, Vibrate, Music, Play, SkipForward, Palette, Dumbbell
+} from 'lucide-react';
+
+/**
+ * J.A.R.V.I.S. (Just A Rather Very Intelligent System)
+ * Google Gemini-Inspired Clean UI + JARVIS Dark Navy/Cyan/Gold Theme
+ * Includes:
+ * - Universal Smartwatch & Fitband Companion Hub (Connects ANY brand watch/band + Full Official Watch App features)
+ * - Live Voice & Agent Mode (Plan -> Tool Use -> Verify -> Re-plan + Barge-in)
+ * - Family & Known Contacts Identity Guard (Point 10: Photo, Full Name, Age, Relation, Call As + Unknown Face Alarm)
+ * - Admin Control Dashboard (Reference Images Layout + 6-Char License Hard Gate)
+ * - Smart Camera Vision Object & Health Scanner + Real-Time Call/Notification Guard
+ * - "Call Jarvis" Dialer Feature Disabled per latest update
+ */
+
+export default function JarvisAssistantApp() {
+  // Core System & Connectivity State
+  const [isOnline, setIsOnline] = useState(true);
+  const [orbState, setOrbState] = useState('STANDBY'); // 'STANDBY' | 'LISTENING' | 'SPEAKING' | 'SCANNING' | 'ALERT'
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [wakeWordActive, setWakeWordActive] = useState(true);
+  const [detectedLang, setDetectedLang] = useState('AUTO (BN / EN / HI)');
+
+  // Dedicated Live Voice & Agent Mode State
+  const [liveAgentMode, setLiveAgentMode] = useState(false);
+  const [liveSessionSeconds, setLiveSessionSeconds] = useState(0);
+  const [liveCaptionUser, setLiveCaptionUser] = useState('');
+  const [liveCaptionJarvis, setLiveCaptionJarvis] = useState('Standing by, Sir. Speak anytime — you can interrupt me mid-sentence.');
+  const [liveMicListening, setLiveMicListening] = useState(true);
+
+  // Agent Execution Loop (Plan -> Tool Use -> Verify -> Re-plan)
+  const [agentStep, setAgentStep] = useState('IDLE');
+
+  // Chat & Live Transcript State
+  const [inputText, setInputText] = useState('');
+  const [messages, setMessages] = useState([
+    {
+      id: 1,
+      sender: 'jarvis',
+      text: 'শুভ সকাল, Boss! J.A.R.V.I.S. অনলাইন এবং সম্পূর্ণ প্রস্তুত। ইউনিভার্সাল স্মার্টওয়াচ ও ফিটব্যান্ড হাব, পরিবার পরিচিতি গার্ড এবং লাইভ ভয়েস সক্রিয় আছে। আজ কীভাবে সাহায্য করতে পারি?',
+      emotion: 'warm-butler',
+      time: '08:12 AM'
+    }
+  ]);
+
+  // Memory & Soul State
+  const [memories, setMemories] = useState([
+    'Boss prefers polite, concise answers in Bangla or English.',
+    'Upcoming Physics & Math Exam on Friday — prioritize study over entertainment.',
+    'Primary Admin System Email: Jarvisintelligent00@gmail.com',
+    'Universal Smartwatch BLE + Health Connect bridge active for all watch/band brands.'
+  ]);
+  const [newMemoryInput, setNewMemoryInput] = useState('');
+
+  // =========================================================================
+  // NEW UPDATE: UNIVERSAL SMARTWATCH & FITBAND COMPANION HUB (ALL BRANDS)
+  // =========================================================================
+  const [watchTab, setWatchTab] = useState('vitals'); // 'vitals' | 'devices' | 'workouts' | 'faces' | 'controls'
+  const [isScanningWatches, setIsScanningWatches] = useState(false);
+  const [connectedWatch, setConnectedWatch] = useState({
+    id: 'watch-1',
+    name: 'HONOR Band 9 / Universal BLE',
+    brand: 'HONOR / Huawei Health',
+    protocol: 'BLE GATT + Health Connect',
+    battery: 84,
+    connected: true,
+    lastSync: 'Just now'
+  });
+  const [nearbyWatches, setNearbyWatches] = useState([
+    { id: 'watch-1', name: 'HONOR Band 9 / Universal BLE', brand: 'HONOR / Huawei Health', protocol: 'BLE GATT + Health Connect', battery: 84, rssi: '-48 dBm' },
+    { id: 'watch-2', name: 'Xiaomi Smart Band 9', brand: 'Xiaomi / Mi Fitness', protocol: 'BLE GATT + Health Connect', battery: 91, rssi: '-62 dBm' },
+    { id: 'watch-3', name: 'Samsung Galaxy Watch 7', brand: 'Samsung / WearOS', protocol: 'Wear Data Layer + BLE', battery: 76, rssi: '-58 dBm' },
+    { id: 'watch-4', name: 'Amazfit Bip 5 / Zepp Band', brand: 'Amazfit / Zepp OS', protocol: 'BLE GATT + Health Connect', battery: 68, rssi: '-65 dBm' },
+    { id: 'watch-5', name: 'boAt / Noise / Fire-Boltt Smart', brand: 'Universal BLE Fitband', protocol: 'Standard BLE Health Profile', battery: 79, rssi: '-70 dBm' }
+  ]);
+  const [watchVitals, setWatchVitals] = useState({
+    heartRate: 74,
+    hrMin: 58,
+    hrMax: 112,
+    spo2: 98,
+    steps: 6420,
+    stepGoal: 8000,
+    calories: 318,
+    distanceKm: 4.6,
+    sleepHours: '7h 25m',
+    sleepScore: 86,
+    stressLevel: 28 // Low
+  });
+  const [activeWorkout, setActiveWorkout] = useState(null); // { type, seconds, calories }
+  const [selectedWatchFace, setSelectedWatchFace] = useState('JARVIS Arc Reactor Gold');
+  const [watchSettings, setWatchSettings] = useState({
+    callAlerts: true,
+    whatsappAlerts: true,
+    jarvisSecurityAlerts: true,
+    sedentaryReminder: true,
+    waterReminder: true,
+    raiseToWake: true,
+    dndMode: false,
+    autoHrMonitor: true
+  });
+  const [watchActionFeedback, setWatchActionFeedback] = useState('');
+
+  // Workout Live Timer
+  useEffect(() => {
+    if (!activeWorkout) return;
+    const t = setInterval(() => {
+      setActiveWorkout(prev => prev ? {
+        ...prev,
+        seconds: prev.seconds + 1,
+        calories: Math.round((prev.seconds + 1) * 0.14)
+      } : null);
+      setWatchVitals(prev => ({
+        ...prev,
+        heartRate: Math.min(148, Math.max(96, prev.heartRate + (Math.random() > 0.5 ? 2 : -1))),
+        steps: prev.steps + 2
+      }));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [activeWorkout]);
+
+  // Point 10: Family & Known Contacts Identity System
+  const [familyMembers, setFamilyMembers] = useState([
+    {
+      id: 'fam-1',
+      photo: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=160&q=80',
+      fullName: 'Arafat Hossain',
+      age: '22',
+      relation: 'Self / Owner (Admin)',
+      callAs: 'Boss'
+    },
+    {
+      id: 'fam-2',
+      photo: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=160&q=80',
+      fullName: 'Nusrat Jahan',
+      age: '26',
+      relation: 'বড় বোন (Sister / Didi)',
+      callAs: 'আসসালামু আলাইকুম দিদি'
+    }
+  ]);
+  const [newPhotoUrl, setNewPhotoUrl] = useState('');
+  const [newFullName, setNewFullName] = useState('');
+  const [newAge, setNewAge] = useState('');
+  const [newRelation, setNewRelation] = useState('');
+  const [newCallAs, setNewCallAs] = useState('');
+  const [sentryAlarmArmed, setSentryAlarmArmed] = useState(true);
+  const [faceScanResult, setFaceScanResult] = useState(null);
+
+  // Admin Dashboard & 3-Tier License Management State
+  const [adminUnlocked, setAdminUnlocked] = useState(true);
+  const [adminKeyInput, setAdminKeyInput] = useState('');
+  const [adminTab, setAdminTab] = useState('overview');
+  const [selectedUserId, setSelectedUserId] = useState('usr-arafat');
+  const [managedUsers, setManagedUsers] = useState([
+    {
+      id: 'usr-arafat',
+      name: 'Arafat (Solo Dev)',
+      country: 'Bangladesh',
+      tier: 'Admin',
+      keyMasked: 'AR-9X2****',
+      status: 'Issued & Active',
+      recovery: '100% Linked',
+      links: ['GitHub', 'JARVIS Core']
+    },
+    {
+      id: 'usr-didi',
+      name: 'Nusrat Jahan (Didi)',
+      country: 'Bangladesh',
+      tier: 'Premium',
+      keyMasked: 'DD-4M8****',
+      status: 'Issued & Active',
+      recovery: '100% Linked',
+      links: ['Family Identity']
+    },
+    {
+      id: 'usr-sarah',
+      name: 'Sarah K.',
+      country: 'USA',
+      tier: 'Premium',
+      keyMasked: 'SK-7P1****',
+      status: 'Issued & Active',
+      recovery: '100% Linked',
+      links: ['Portfolio']
+    },
+    {
+      id: 'usr-john',
+      name: 'John D.',
+      country: 'Bangladesh',
+      tier: 'Normal',
+      keyMasked: 'JD-2K9****',
+      status: 'Free Tier Active',
+      recovery: 'Synced',
+      links: ['Web']
+    }
+  ]);
+  const [systemSkills, setSystemSkills] = useState({
+    voiceFirst: true,
+    autoMultilingual: true,
+    tonyStarkTheme: true,
+    universalWatchSync: true,
+    familyIdentityGuard: true,
+    offlineFallback: true,
+    threatFirewall: true
+  });
+  const [adminLogs, setAdminLogs] = useState([
+    { id: 'log-1', agent: 'J-Alpha', action: 'Admin License Verified (Jarvisintelligent00@gmail.com)', status: 'Active', time: 'Just now' },
+    { id: 'log-2', agent: 'J-Watch', action: 'Universal BLE + Health Connect Bridge synced (HONOR Band 9)', status: 'Connected', time: '1m ago' },
+    { id: 'log-3', agent: 'J-FaceID', action: 'Family & Known Identity synced (Arafat, Nusrat Jahan)', status: 'Armed', time: '2m ago' },
+    { id: 'log-4', agent: 'J-Shield', action: 'Call & Notification Firewall active (Online/Offline)', status: 'Protected', time: '5m ago' }
+  ]);
+
+  // Context-Aware Smart Reminder Modal State
+  const [reminderConflict, setReminderConflict] = useState(null);
+
+  // Vision Object Scanner State
+  const [visionInput, setVisionInput] = useState('');
+  const [visionReport, setVisionReport] = useState(null);
+
+  // Real-Time Call & Notification Security Guard State
+  const [securityAlerts, setSecurityAlerts] = useState([
+    {
+      id: 'sec-1',
+      type: 'Notification Guard',
+      source: 'SMS / Banking Alert',
+      title: 'Phishing Link Blocked & Sent Alert to Watch',
+      detail: 'Suspicious URL "http://claim-bonus-otp-bd.xyz" intercepted in real time.',
+      risk: 'HIGH',
+      time: '2 mins ago'
+    },
+    {
+      id: 'sec-2',
+      type: 'Call Waiting Guard',
+      source: 'Second Call During Active Call',
+      title: 'Potential Vishing / Spam Caller Flagged',
+      detail: 'Unknown VOIP number attempted call-waiting interrupt. Flagged as suspicious.',
+      risk: 'MEDIUM',
+      time: '14 mins ago'
+    }
+  ]);
+
+  // Active Drawer/Modal ('none' | 'watch' | 'vision' | 'security' | 'memory' | 'soul' | 'settings' | 'admin' | 'family')
+  const [activePanel, setActivePanel] = useState('none');
+  const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+
+  const chatEndRef = useRef(null);
+  const selectedManagedUser = managedUsers.find(u => u.id === selectedUserId) || managedUsers[0];
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // Live Agent Session Timer
+  useEffect(() => {
+    if (!liveAgentMode) {
+      setLiveSessionSeconds(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setLiveSessionSeconds(prev => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [liveAgentMode]);
+
+  const formatDuration = (secs) => {
+    const m = String(Math.floor(secs / 60)).padStart(2, '0');
+    const s = String(secs % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  // Speech Synthesis (TTS) with Barge-in support
+  const speakJarvis = (text) => {
+    setLiveCaptionJarvis(text);
+    if (!voiceEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setOrbState('SPEAKING');
+      setTimeout(() => setOrbState(liveAgentMode ? 'LISTENING' : 'STANDBY'), 2200);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    const hasBangla = /[\u0980-\u09FF]/.test(text);
+    const hasHindi = /[\u0900-\u097F]/.test(text);
+    utterance.lang = hasBangla ? 'bn-BD' : hasHindi ? 'hi-IN' : 'en-US';
+    utterance.rate = 1.02;
+    utterance.pitch = 0.96;
+    utterance.onstart = () => setOrbState('SPEAKING');
+    utterance.onend = () => setOrbState(liveAgentMode ? 'LISTENING' : 'STANDBY');
+    utterance.onerror = () => setOrbState(liveAgentMode ? 'LISTENING' : 'STANDBY');
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleBargeIn = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setOrbState('LISTENING');
+    setLiveMicListening(true);
+    setLiveCaptionJarvis('Listening, Boss... go ahead.');
+  };
+
+  const detectLanguageLabel = (text) => {
+    if (/[\u0980-\u09FF]/.test(text)) return 'বাংলা (Auto)';
+    if (/[\u0900-\u097F]/.test(text)) return 'हिन्दी (Auto)';
+    return 'English (Auto)';
+  };
+
+  const runAgentLoop = async (callback) => {
+    setAgentStep('PLAN');
+    await new Promise(r => setTimeout(r, 300));
+    setAgentStep('TOOL_USE');
+    await new Promise(r => setTimeout(r, 380));
+    setAgentStep('VERIFY');
+    await new Promise(r => setTimeout(r, 300));
+    setAgentStep('REPLAN');
+    await new Promise(r => setTimeout(r, 200));
+    callback();
+    setAgentStep('DONE');
+    setTimeout(() => setAgentStep('IDLE'), 1400);
+  };
+
+  // Smartwatch Helper Actions
+  const handleTriggerWatchPulse = () => {
+    setOrbState('SCANNING');
+    setTimeout(() => {
+      const newHr = Math.floor(68 + Math.random() * 18);
+      const newSpo2 = Math.floor(97 + Math.random() * 3);
+      setWatchVitals(prev => ({
+        ...prev,
+        heartRate: newHr,
+        spo2: newSpo2,
+        steps: prev.steps + 35
+      }));
+      setConnectedWatch(prev => ({ ...prev, lastSync: 'Just now' }));
+      setOrbState('STANDBY');
+      const msg = `স্মার্টওয়াচ সিঙ্ক সম্পন্ন (${connectedWatch.name}): আপনার বর্তমান হার্ট রেট ${newHr} BPM, অক্সিজেন (SpO2) ${newSpo2}% এবং আজকের স্টেপ ${watchVitals.steps + 35}। সব স্বাভাবিক আছে Boss!`;
+      setWatchActionFeedback(msg);
+      speakJarvis(msg);
+    }, 650);
+  };
+
+  const handleFindMyWatch = () => {
+    const msg = `BLE Immediate Alert পাঠানো হয়েছে — আপনার ${connectedWatch.name} এখন ভাইব্রেট ও রিং করছে!`;
+    setWatchActionFeedback(msg);
+    speakJarvis(msg);
+    setAdminLogs(prev => [
+      { id: `log-${Date.now()}`, agent: 'J-Watch', action: `Find My Watch alert triggered on ${connectedWatch.name}`, status: 'Ringing', time: 'Just now' },
+      ...prev
+    ]);
+  };
+
+  // Point 10: Simulate Face Scan Against Family & Known Contacts Identity List
+  const handleSimulateFaceScan = (mode) => {
+    setOrbState('SCANNING');
+    setTimeout(() => {
+      if (mode === 'known-self') {
+        const person = familyMembers[0];
+        const msg = `স্বাগতম ${person.callAs}! পরিচিতি যাচাই সম্পন্ন: ${person.fullName} (বয়স: ${person.age}, সম্পর্ক: ${person.relation})। পরিচিত সদস্য হওয়ায় কোনো অ্যালার্ম ট্রিগার করা হয়নি।`;
+        setFaceScanResult({ status: 'KNOWN', person, message: msg });
+        setOrbState('STANDBY');
+        speakJarvis(msg);
+      } else if (mode === 'known-family') {
+        const person = familyMembers[1] || familyMembers[0];
+        const msg = `${person.callAs}! পরিচিতি যাচাই সম্পন্ন: ${person.fullName} (বয়স: ${person.age}, সম্পর্ক: ${person.relation})। পরিবারের সদস্য হওয়ায় অ্যালার্ম ট্রিগার করা হয়নি।`;
+        setFaceScanResult({ status: 'KNOWN', person, message: msg });
+        setOrbState('STANDBY');
+        speakJarvis(msg);
+      } else {
+        const alertMsg = sentryAlarmArmed
+          ? 'সতর্কতা! ক্যামেরার সামনে থাকা ব্যক্তিকে পরিচিতি ও পরিবার তালিকায় খুঁজে পাওয়া যায়নি। নিরাপত্তা অ্যালার্ম ট্রিগার করা হয়েছে এবং আপনার স্মার্টওয়াচেও সতর্কতা পাঠানো হয়েছে!'
+          : 'অপরিচিত ব্যক্তি শনাক্ত হয়েছে (তালিকায় নেই), তবে বর্তমানে অ্যালার্ম গার্ড মিউট করা আছে।';
+        setFaceScanResult({ status: 'UNKNOWN', message: alertMsg });
+        setOrbState(sentryAlarmArmed ? 'ALERT' : 'STANDBY');
+        speakJarvis(alertMsg);
+        if (sentryAlarmArmed) {
+          setSecurityAlerts(prev => [
+            {
+              id: `sec-${Date.now()}`,
+              type: 'Family Identity Alarm + Watch Alert',
+              source: 'Live Camera Face Scan',
+              title: 'Unknown Person Detected — Alarm & Watch Vibrate Triggered',
+              detail: 'Scanned face did not match any enrolled family or known profile.',
+              risk: 'HIGH',
+              time: 'Just now'
+            },
+            ...prev
+          ]);
+        }
+      }
+    }, 650);
+  };
+
+  const handleAddFamilyMember = (e) => {
+    e.preventDefault();
+    if (!newFullName.trim() || !newRelation.trim() || !newCallAs.trim()) return;
+    const entry = {
+      id: `fam-${Date.now()}`,
+      photo: newPhotoUrl.trim() || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=160&q=80',
+      fullName: newFullName.trim(),
+      age: newAge.trim() || 'N/A',
+      relation: newRelation.trim(),
+      callAs: newCallAs.trim()
+    };
+    setFamilyMembers(prev => [...prev, entry]);
+    setNewPhotoUrl('');
+    setNewFullName('');
+    setNewAge('');
+    setNewRelation('');
+    setNewCallAs('');
+  };
+
+  const handleUploadFamilyPhotoFile = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setNewPhotoUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Admin License Key Generator
+  const handleGenerate6CharKey = (userId) => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let rawKey = '';
+    for (let i = 0; i < 6; i++) {
+      rawKey += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    const masked = `${rawKey.slice(0, 2)}-${rawKey.slice(2, 4)}**`;
+    setManagedUsers(prev => prev.map(u =>
+      u.id === userId
+        ? { ...u, keyMasked: masked, status: 'Reissued & Active', recovery: '100% Linked' }
+        : u
+    ));
+  };
+
+  const handleChangeUserTier = (userId, newTier) => {
+    if (userId !== 'usr-arafat' && newTier === 'Admin') return;
+    setManagedUsers(prev => prev.map(u =>
+      u.id === userId ? { ...u, tier: newTier } : u
+    ));
+  };
+
+  // Intelligent Response Generator
+  const generateJarvisReply = (userPrompt) => {
+    const lower = userPrompt.toLowerCase();
+    const isBangla = /[\u0980-\u09FF]/.test(userPrompt);
+    const isHindi = /[\u0900-\u097F]/.test(userPrompt);
+
+    if (lower === 'hi' || lower === 'hello' || lower === 'হাই' || lower === 'হ্যালো') {
+      return isBangla
+        ? 'জি Boss, আমি প্রস্তুত। বলুন কীভাবে সাহায্য করতে পারি?'
+        : 'At your service, Boss. How may I assist you today?';
+    }
+
+    if (
+      lower.includes('watch') || lower.includes('band') || lower.includes('fitband') ||
+      lower.includes('heart') || lower.includes('step') || lower.includes('ওয়াচ') ||
+      lower.includes('ঘড়ি') || lower.includes('ফিটব্যান্ড') || lower.includes('হার্ট') || lower.includes('স্টেপ')
+    ) {
+      setActivePanel('watch');
+      return isBangla
+        ? `ইউনিভার্সাল স্মার্টওয়াচ ও ফিটব্যান্ড হাব খুলেছি (${connectedWatch.name} • ব্যাটারি ${connectedWatch.battery}%)। আপনার বর্তমান হার্ট রেট ${watchVitals.heartRate} BPM, SpO2 ${watchVitals.spo2}% এবং আজকের স্টেপ ${watchVitals.steps}। যেকোনো কোম্পানির ঘড়ি এখান থেকে কানেক্ট ও কন্ট্রোল করতে পারবেন।`
+        : `Opening the Universal Smartwatch & Fitband Companion Hub (${connectedWatch.name} • ${connectedWatch.battery}%). Heart rate is ${watchVitals.heartRate} BPM, SpO2 ${watchVitals.spo2}%, and ${watchVitals.steps} steps today.`;
+    }
+
+    if (lower.includes('family') || lower.includes('পরিবার') || lower.includes('পরিচিতি') || lower.includes('চেহারা') || lower.includes('alarm')) {
+      setActivePanel('family');
+      return isBangla
+        ? 'পরিচিতি ও পরিবার (Family Identity Guard) প্যানেল খুলেছি। এখানে ছবি, পুরো নাম, বয়স, সম্পর্ক এবং জার্ভিস কী বলে ডাকবে তা সেভ করলে অপরিচিত কেউ এলেই অ্যালার্ম ট্রিগার হবে।'
+        : 'Opening the Family & Known Contacts Identity Guard. Enrolled members are greeted by their saved title with no alarm, while unknown faces trigger an alert.';
+    }
+
+    if (lower.includes('admin') || lower.includes('license') || lower.includes('dashboard') || lower.includes('অ্যাডমিন')) {
+      setActivePanel('admin');
+      return isBangla
+        ? 'Admin Control Panel খুলে দেওয়া হয়েছে। এখান থেকে ইউজার লাইসেন্স, ৬-অক্ষরের রিকভারি কি এবং সিস্টেম কনফিগারেশন নিয়ন্ত্রণ করতে পারবেন।'
+        : 'Opening the JARVIS Admin Control Dashboard. All 3 license tiers, 6-character key issuance, and system health monitors are active.';
+    }
+
+    if (lower.includes('movie') || lower.includes('ticket') || lower.includes('মুভি') || lower.includes('টিকিট')) {
+      setReminderConflict({
+        requestedTask: userPrompt,
+        conflictReason: isBangla
+          ? 'আগামীকাল আপনার গুরুত্বপূর্ণ পদার্থবিজ্ঞান ও গণিত পরীক্ষার প্রস্তুতি এবং প্রজেক্ট ডেডলাইন রয়েছে।'
+          : 'You have your upcoming Physics & Math exam preparation and project milestone scheduled tomorrow.'
+      });
+      return isBangla
+        ? 'একটু থামুন Boss—হালকা রসিকতা করেই বলছি, মুভি তো নিশ্চয়ই দারুণ হবে, কিন্তু আপনার শিডিউলে আগামীকাল গুরুত্বপূর্ণ পরীক্ষার প্রস্তুতি রয়েছে! তবুও কি আমি মুভির টিকিটের রিমাইন্ডার সেট করব?'
+        : 'A gentle word of caution, Boss—while a movie sounds tempting, my records show your exam preparation is scheduled tomorrow. Shall I still set the movie ticket reminder anyway?';
+    }
+
+    if (lower.includes('scan') || lower.includes('product') || lower.includes('ডিটেইলস') || lower.includes('স্ক্যান') || lower.includes('দাম')) {
+      setActivePanel('vision');
+      return isBangla
+        ? 'স্মার্ট ক্যামেরা ভিশন স্ক্যানার চালু করেছি। পণ্যের নাম লিখুন বা ছবি দিন—আমি বাজারদর, উপাদান এবং স্বাস্থ্য ও নিরাপত্তা রিপোর্ট বের করে দিচ্ছি।'
+        : 'Smart Camera Vision Scanner is ready. Point at any product or enter its name to inspect market price, ingredients, and health safety.';
+    }
+
+    if (lower.includes('security') || lower.includes('call') || lower.includes('notification') || lower.includes('নিরাপত্তা') || lower.includes('কল')) {
+      setActivePanel('security');
+      return isBangla
+        ? `রিয়েল-টাইম কল ও নোটিফিকেশন গার্ড (${isOnline ? 'অনলাইন + অফলাইন' : 'অফলাইন লোকাল কোর'}) সক্রিয় আছে। সন্দেহজনক লিংক ও কলের ভেতরে কল মনিটর করা হচ্ছে।`
+        : `Real-Time Call & Notification Security Guard is active (${isOnline ? 'Online + Offline' : 'Offline Local Core'}). Phishing links and suspicious call-waiting interrupts are blocked.`;
+    }
+
+    if (!isOnline) {
+      return isBangla
+        ? `[অফলাইন কোর সক্রিয়] ইন্টারনেট সংযোগ ছাড়াই আমি লোকাল ব্রেইন ও BLE ওয়াচ ব্রিজ দিয়ে "${userPrompt}" প্রসেস করেছি এবং অনলাইন হলে সিঙ্ক করার জন্য টাস্ক কিউতে রেখেছি।`
+        : `[Offline Local Core Active] Processed "${userPrompt}" locally via offline brain & BLE watch bridge and queued cloud sync.`;
+    }
+
+    if (isHindi) {
+      return `जी बॉस, मैंने आपका संदेश "${userPrompt}" समझ लिया है। मैं अभी लाइव डेटा और आपके निर्देशों के अनुसार कार्य कर रहा हूँ।`;
+    }
+
+    return isBangla
+      ? `বুঝেছি Boss। "${userPrompt}"-এর ওপর কাজ সম্পন্ন হয়েছে—আপনার নির্ধারিত নিয়ম ও নিরাপত্তা বজায় রেখে সবকিছু প্রস্তুত রাখা হয়েছে।`
+      : `Understood, Boss. I have processed "${userPrompt}" using our multi-agent workflow while keeping your privacy and schedule protected.`;
+  };
+
+  const handleSendMessage = (overrideText) => {
+    const textToSend = (overrideText ?? inputText).trim();
+    if (!textToSend) return;
+
+    const langBadge = detectLanguageLabel(textToSend);
+    setDetectedLang(langBadge);
+    setLiveCaptionUser(textToSend);
+
+    const userMsg = {
+      id: Date.now(),
+      sender: 'user',
+      text: textToSend,
+      lang: langBadge,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+
+    setMessages(prev => [...prev, userMsg]);
+    if (!overrideText) setInputText('');
+
+    runAgentLoop(() => {
+      const replyText = generateJarvisReply(textToSend);
+      const jarvisMsg = {
+        id: Date.now() + 1,
+        sender: 'jarvis',
+        text: replyText,
+        mode: isOnline ? 'Gemini Live + Multi-AI' : 'Offline Core',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+      setMessages(prev => [...prev, jarvisMsg]);
+      speakJarvis(replyText);
+    });
+  };
+
+  const handleConfirmConflictReminder = (forceSave) => {
+    if (!reminderConflict) return;
+    const reply = forceSave
+      ? 'ঠিক আছে Boss, আপনার নির্দেশমতো রিমাইন্ডারটি সেট করে দিয়েছি—তবে পড়াশোনার সময়টাও ব্যালেন্স করে নেবেন!'
+      : 'দারুণ সিদ্ধান্ত Boss! মুভির রিমাইন্ডার বাতিল করে আপনার পরীক্ষার প্রস্তুতিকেই অগ্রাধিকার দেওয়া হলো।';
+
+    setMessages(prev => [
+      ...prev,
+      {
+        id: Date.now(),
+        sender: 'jarvis',
+        text: reply,
+        mode: 'Smart Butler Advisor',
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ]);
+    speakJarvis(reply);
+    setReminderConflict(null);
+  };
+
+  const triggerVoiceCommand = () => {
+    handleBargeIn();
+    setTimeout(() => {
+      const sampleVoices = [
+        'আমার স্মার্টওয়াচ ও হার্ট রেট দেখাও',
+        'পরিবার ও পরিচিতি গার্ড চেক করো',
+        'Admin dashboard ওপেন করো',
+        'এই প্রোডাক্টটির ডিটেইলস ও স্বাস্থ্য রিপোর্ট বের করো'
+      ];
+      const chosen = sampleVoices[Math.floor(Math.random() * sampleVoices.length)];
+      handleSendMessage(chosen);
+    }, 1100);
+  };
+
+  const startLiveAgentSession = () => {
+    setLiveAgentMode(true);
+    setLiveMicListening(true);
+    setOrbState('LISTENING');
+    const welcome = 'লাইভ ভয়েস এবং এজেন্ট মোড চালু হয়েছে Boss। আপনি সরাসরি কথা বলতে পারেন বা মাঝপথে থামাতে পারেন।';
+    speakJarvis(welcome);
+  };
+
+  const handleRunVisionScan = (presetProduct) => {
+    const target = (presetProduct || visionInput || 'Organic Green Tea & Vitamin Supplement').trim();
+    setOrbState('SCANNING');
+    setTimeout(() => {
+      const isRisky = target.toLowerCase().includes('energy') || target.toLowerCase().includes('soda') || target.toLowerCase().includes('chemical');
+      const report = {
+        productName: target,
+        category: isRisky ? 'Processed Beverage / Chemical Alert' : 'Consumer Health & Daily Product',
+        estimatedPrice: isRisky ? '৳140 – ৳220 ($1.30 - $2.00)' : '৳450 – ৳680 ($4.00 - $6.00)',
+        purpose: isRisky
+          ? 'তাৎক্ষণিক এনার্জি বুস্টের জন্য ব্যবহৃত হয়, তবে নিয়মিত সেবনে ঝুঁকি আছে।'
+          : 'দৈনন্দিন পুষ্টি, রোগ প্রতিরোধ ক্ষমতা ও সতেজতা বৃদ্ধিতে সহায়ক।',
+        ingredients: isRisky
+          ? 'High Caffeine (160mg), Artificial Sweeteners, Sodium Benzoate, Carbonated Water'
+          : 'Natural Polyphenols, Antioxidants, Vitamin C, Purified Herbal Extract',
+        safetyVerdict: isRisky ? 'CAUTION — সীমিত ব্যবহারযোগ্য' : 'SAFE — মানুষের ব্যবহারের জন্য নিরাপদ',
+        healthDetails: isRisky
+          ? 'অতিরিক্ত ক্যাফেইন ও কৃত্রিম উপাদান ঘুমের ব্যাঘাত ও হৃদস্পন্দন বাড়াতে পারে। পরীক্ষার আগে এড়িয়ে চলাই ভালো।'
+          : 'ক্ষতিকর কোনো ভারী কেমিক্যাল পাওয়া যায়নি। দৈনিক পরিমিত ব্যবহারে সম্পূর্ণ নিরাপদ ও উপকারী।'
+      };
+      setVisionReport(report);
+      setOrbState('STANDBY');
+      speakJarvis(`${report.productName} স্ক্যান সম্পন্ন। বাজারদর প্রায় ${report.estimatedPrice}। স্বাস্থ্য রিপোর্ট: ${report.safetyVerdict}।`);
+    }, 850);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#131314] text-[#E3E3E3] font-sans flex flex-col relative overflow-hidden">
+      {/* ===================================================================== */}
+      {/* GOOGLE GEMINI-STYLE CLEAN TOP APP BAR                                 */}
+      {/* ===================================================================== */}
+      <header className="sticky top-0 z-20 bg-[#131314]/90 backdrop-blur-md px-3 sm:px-6 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => setNavDrawerOpen(true)}
+            className="p-2 rounded-full hover:bg-[#282A2C] text-[#C4C7C5] transition"
+            aria-label="Open menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
+          <div className="flex items-center gap-2">
+            <span className="text-lg font-medium tracking-tight text-[#E3E3E3]">JARVIS</span>
+            <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#1E1F20] text-[#00E5FF] border border-[#00E5FF]/30">
+              {isOnline ? '2.5 Pro • Live' : 'Offline Core'}
+            </span>
+          </div>
+        </div>
+
+        {/* Right Action Icons */}
+        <div className="flex items-center gap-1.5">
+          {/* Quick Smartwatch & Fitband Hub Button */}
+          <button
+            onClick={() => setActivePanel('watch')}
+            className="px-2.5 py-1.5 rounded-full bg-[#1E1F20] hover:bg-[#282A2C] border border-emerald-500/40 text-emerald-300 text-xs font-medium flex items-center gap-1.5 transition"
+            title="Universal Smartwatch & Fitband Companion Hub"
+          >
+            <Watch className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="hidden md:inline">Watch</span>
+            <span className="text-[10px] font-bold text-emerald-400">{connectedWatch.battery}%</span>
+          </button>
+
+          {/* Quick Family Identity Guard Button */}
+          <button
+            onClick={() => setActivePanel('family')}
+            className="px-2.5 py-1.5 rounded-full bg-[#1E1F20] hover:bg-[#282A2C] border border-[#FFB800]/35 text-[#FFB800] text-xs font-medium flex items-center gap-1 transition"
+            title="Family & Known Contacts Identity Guard"
+          >
+            <ScanFace className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">পরিবার ({familyMembers.length})</span>
+          </button>
+
+          {/* Quick Admin Dashboard Button */}
+          <button
+            onClick={() => setActivePanel('admin')}
+            className="px-2.5 py-1.5 rounded-full bg-[#04101F] hover:bg-[#0B192C] border border-[#00E5FF]/40 text-[#00E5FF] text-xs font-medium flex items-center gap-1 transition"
+            title="Open JARVIS Admin Control Dashboard"
+          >
+            <Shield className="w-3.5 h-3.5 text-[#FFB800]" />
+            <span className="hidden sm:inline">Admin</span>
+          </button>
+
+          {/* Online/Offline Status Pill */}
+          <button
+            onClick={() => setIsOnline(!isOnline)}
+            className={`px-2.5 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition ${
+              isOnline
+                ? 'bg-[#1E1F20] text-emerald-400 hover:bg-[#282A2C]'
+                : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+            }`}
+            title="Toggle Online / Offline Core"
+          >
+            {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
+          </button>
+
+          {/* Voice Output Mute/Unmute */}
+          <button
+            onClick={() => setVoiceEnabled(!voiceEnabled)}
+            className="p-2 rounded-full hover:bg-[#282A2C] text-[#C4C7C5] transition"
+            title={voiceEnabled ? 'Voice Output On' : 'Voice Output Muted'}
+          >
+            {voiceEnabled ? <Volume2 className="w-4 h-4 text-[#00E5FF]" /> : <VolumeX className="w-4 h-4 text-slate-500" />}
+          </button>
+
+          {/* Profile Avatar (Admin) */}
+          <button
+            onClick={() => setActivePanel('admin')}
+            className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#00E5FF] via-blue-500 to-[#FFB800] p-[1.5px]"
+            title="Admin: Jarvisintelligent00@gmail.com"
+          >
+            <div className="w-full h-full rounded-full bg-[#131314] flex items-center justify-center text-xs font-bold text-[#E3E3E3]">
+              A
+            </div>
+          </button>
+        </div>
+      </header>
+
+      {/* ===================================================================== */}
+      {/* MAIN GEMINI-STYLE SCROLLABLE CONVERSATION AREA                        */}
+      {/* ===================================================================== */}
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 pb-36 pt-2 flex flex-col gap-5 overflow-y-auto">
+        {messages.length <= 2 && (
+          <div className="pt-4 pb-2 space-y-2">
+            <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight bg-gradient-to-r from-[#4285F4] via-[#00E5FF] to-[#FFB800] bg-clip-text text-transparent">
+              Hello, Boss
+            </h1>
+            <p className="text-xl sm:text-2xl font-normal text-[#8E918F]">
+              আজ কীভাবে সাহায্য করতে পারি?
+            </p>
+          </div>
+        )}
+
+        {/* Active Agent Loop Bar */}
+        {agentStep !== 'IDLE' && (
+          <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#1E1F20] border border-[#333537] text-xs text-[#C4C7C5] w-fit">
+            <Sparkles className="w-3.5 h-3.5 text-[#00E5FF] animate-spin" />
+            <span>JARVIS Agent:</span>
+            {['PLAN', 'TOOL_USE', 'VERIFY', 'REPLAN'].map(step => (
+              <span
+                key={step}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                  agentStep === step
+                    ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
+                    : 'text-[#8E918F]'
+                }`}
+              >
+                {step.replace('_', ' ')}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Context-Aware Smart Reminder Conflict Card */}
+        {reminderConflict && (
+          <div className="rounded-3xl bg-[#1E1F20] border border-amber-500/40 p-4 space-y-3">
+            <div className="flex items-start gap-3">
+              <Clock className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-sm space-y-1">
+                <p className="font-medium text-amber-300">Smart Schedule Check</p>
+                <p className="text-[#C4C7C5] text-xs leading-relaxed">{reminderConflict.conflictReason}</p>
+              </div>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button
+                onClick={() => handleConfirmConflictReminder(false)}
+                className="px-4 py-1.5 rounded-full bg-[#282A2C] hover:bg-[#333537] text-xs font-medium text-[#E3E3E3]"
+              >
+                Cancel Reminder
+              </button>
+              <button
+                onClick={() => handleConfirmConflictReminder(true)}
+                className="px-4 py-1.5 rounded-full bg-[#00E5FF] hover:bg-[#33ECFF] text-xs font-semibold text-[#04101F]"
+              >
+                Set Anyway
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Conversation Messages */}
+        <div className="space-y-6">
+          {messages.map(msg => (
+            <div
+              key={msg.id}
+              className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start items-start gap-3.5'}`}
+            >
+              {msg.sender === 'jarvis' && (
+                <div className="w-7 h-7 rounded-full bg-[#04101F] border border-[#00E5FF]/40 flex items-center justify-center shrink-0 mt-0.5 shadow-[0_0_12px_rgba(0,229,255,0.2)]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#00E5FF]" />
+                </div>
+              )}
+
+              <div
+                className={`max-w-[85%] text-[15px] leading-relaxed ${
+                  msg.sender === 'user'
+                    ? 'bg-[#282A2C] text-[#E3E3E3] rounded-3xl rounded-br-md px-4 py-3'
+                    : 'text-[#E3E3E3] pt-0.5'
+                }`}
+              >
+                <p>{msg.text}</p>
+                <div className="flex items-center gap-2 mt-1.5 text-[11px] text-[#8E918F]">
+                  <span>{msg.time}</span>
+                  {msg.mode && <span>• {msg.mode}</span>}
+                </div>
+              </div>
+            </div>
+          ))}
+          <div ref={chatEndRef} />
+        </div>
+
+        {/* Quick Suggestion Chips */}
+        {messages.length <= 2 && (
+          <div className="flex flex-wrap gap-2 pt-2">
+            {[
+              { label: '⌚ Smartwatch & Fitband Hub', action: () => setActivePanel('watch') },
+              { label: 'পরিবার ও পরিচিতি গার্ড', action: () => setActivePanel('family') },
+              { label: 'Admin Dashboard', action: () => setActivePanel('admin') },
+              { label: 'Scan object & price', action: () => setActivePanel('vision') },
+              { label: 'Check call & link safety', action: () => setActivePanel('security') },
+              { label: 'Movie ticket reminder', prompt: 'Remind me tomorrow to book movie tickets' }
+            ].map((chip, idx) => (
+              <button
+                key={idx}
+                onClick={() => chip.action ? chip.action() : handleSendMessage(chip.prompt)}
+                className="px-3.5 py-2 rounded-2xl bg-[#1E1F20] hover:bg-[#282A2C] border border-[#333537] text-xs sm:text-sm text-[#E3E3E3] transition text-left"
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </main>
+
+      {/* ===================================================================== */}
+      {/* GOOGLE GEMINI-STYLE FLOATING PILL COMPOSER AT BOTTOM                  */}
+      {/* ===================================================================== */}
+      <footer className="fixed bottom-0 inset-x-0 z-20 bg-gradient-to-t from-[#131314] via-[#131314] to-transparent pt-4 pb-3 px-3 sm:px-6">
+        <div className="max-w-3xl mx-auto">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSendMessage();
+            }}
+            className="bg-[#1E1F20] border border-[#333537] focus-within:border-[#444746] rounded-[28px] px-3 py-2 flex items-center gap-2 shadow-xl"
+          >
+            <button
+              type="button"
+              onClick={() => setActivePanel('vision')}
+              className="p-2 rounded-full hover:bg-[#282A2C] text-[#C4C7C5] transition shrink-0"
+              title="Smart Camera Vision & Scan"
+            >
+              <Plus className="w-5 h-5" />
+            </button>
+
+            <input
+              type="text"
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              placeholder="Ask JARVIS..."
+              className="flex-1 bg-transparent text-[15px] text-[#E3E3E3] placeholder-[#8E918F] focus:outline-none px-1"
+            />
+
+            <button
+              type="button"
+              onClick={triggerVoiceCommand}
+              className={`p-2 rounded-full transition shrink-0 ${
+                orbState === 'LISTENING'
+                  ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
+                  : 'hover:bg-[#282A2C] text-[#C4C7C5]'
+              }`}
+              title="Voice Input (Auto Bangla / English / Hindi)"
+            >
+              <Mic className="w-5 h-5" />
+            </button>
+
+            {inputText.trim() ? (
+              <button
+                type="submit"
+                className="p-2.5 rounded-full bg-[#00E5FF] hover:bg-[#33ECFF] text-[#04101F] transition shrink-0"
+                title="Send"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={startLiveAgentSession}
+                className="px-3 py-2 rounded-full bg-[#282A2C] hover:bg-[#333537] text-[#E3E3E3] flex items-center gap-1.5 transition shrink-0 border border-[#00E5FF]/30"
+                title="Start Live Voice & Agent Mode"
+              >
+                <AudioWaveform className="w-4 h-4 text-[#00E5FF]" />
+                <span className="text-xs font-medium hidden sm:inline">Live</span>
+              </button>
+            )}
+          </form>
+
+          <p className="text-center text-[11px] text-[#8E918F] mt-2">
+            J.A.R.V.I.S. • {detectedLang} • Watch: {connectedWatch.name} ({connectedWatch.battery}%)
+          </p>
+        </div>
+      </footer>
+
+      {/* ===================================================================== */}
+      {/* DEDICATED LIVE VOICE & AGENT MODE OVERLAY (REAL-TIME + BARGE-IN)      */}
+      {/* ===================================================================== */}
+      {liveAgentMode && (
+        <div className="fixed inset-0 z-50 bg-[#04101F] text-[#E3E3E3] flex flex-col justify-between p-5 sm:p-8">
+          <div className="flex items-center justify-between max-w-3xl w-full mx-auto">
+            <div className="flex items-center gap-2.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-sm font-semibold tracking-wide text-[#00E5FF]">JARVIS LIVE AGENT</span>
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-slate-300 font-mono">
+                {formatDuration(liveSessionSeconds)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setIsOnline(!isOnline)}
+                className="px-2.5 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs text-slate-300 flex items-center gap-1.5"
+              >
+                {isOnline ? <Wifi className="w-3.5 h-3.5 text-emerald-400" /> : <WifiOff className="w-3.5 h-3.5 text-amber-400" />}
+                <span>{isOnline ? 'Online' : 'Offline'}</span>
+              </button>
+              <button
+                onClick={() => {
+                  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                  }
+                  setLiveAgentMode(false);
+                  setOrbState('STANDBY');
+                }}
+                className="p-2 rounded-full bg-slate-900 hover:bg-slate-800 text-slate-300"
+                title="Exit Live Mode"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex-1 flex flex-col items-center justify-center max-w-2xl w-full mx-auto gap-6 text-center">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0B192C] border border-[#00E5FF]/25 text-[11px]">
+              {['PLAN', 'TOOL_USE', 'VERIFY', 'REPLAN'].map((step, i) => (
+                <React.Fragment key={step}>
+                  <span
+                    className={`px-2 py-0.5 rounded-full font-semibold transition ${
+                      agentStep === step
+                        ? 'bg-[#00E5FF] text-[#04101F]'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {step.replace('_', ' ')}
+                  </span>
+                  {i < 3 && <span className="text-slate-600">→</span>}
+                </React.Fragment>
+              ))}
+            </div>
+
+            <button
+              onClick={handleBargeIn}
+              className="relative w-44 h-44 sm:w-52 sm:h-52 rounded-full flex items-center justify-center focus:outline-none group"
+              title="Tap to interrupt (Barge-in) and speak"
+            >
+              <span
+                className={`absolute inset-0 rounded-full border-2 transition-all duration-500 ${
+                  orbState === 'SPEAKING'
+                    ? 'border-[#FFB800] scale-110 animate-ping opacity-40'
+                    : orbState === 'LISTENING'
+                    ? 'border-[#00E5FF] scale-105 animate-pulse opacity-60'
+                    : 'border-[#00E5FF]/30 opacity-40'
+                }`}
+              />
+              <span
+                className={`absolute inset-4 rounded-full border border-dashed transition-all duration-700 ${
+                  orbState === 'SPEAKING'
+                    ? 'border-[#FFD54F] animate-spin'
+                    : 'border-[#00E5FF]/50'
+                }`}
+              />
+              <div
+                className={`w-32 h-32 sm:w-36 sm:h-36 rounded-full flex flex-col items-center justify-center shadow-2xl transition-all duration-300 ${
+                  orbState === 'SPEAKING'
+                    ? 'bg-gradient-to-br from-[#FFB800] via-amber-500 to-orange-600 shadow-[0_0_50px_rgba(255,184,0,0.6)] scale-105'
+                    : 'bg-gradient-to-br from-[#00E5FF] via-cyan-600 to-blue-800 shadow-[0_0_45px_rgba(0,229,255,0.45)]'
+                }`}
+              >
+                <AudioWaveform className="w-10 h-10 text-[#04101F] mb-1" />
+                <span className="text-[11px] font-bold tracking-widest text-[#04101F] uppercase">
+                  {orbState === 'SPEAKING' ? 'SPEAKING' : liveMicListening ? 'LISTENING' : 'PAUSED'}
+                </span>
+              </div>
+            </button>
+
+            <div className="w-full space-y-2.5 bg-[#0B192C]/90 border border-slate-800 rounded-3xl p-4 sm:p-5 text-left">
+              {liveCaptionUser && (
+                <div className="text-xs text-slate-400">
+                  <span className="font-semibold text-[#00E5FF] mr-1.5">You:</span>
+                  <span>"{liveCaptionUser}"</span>
+                </div>
+              )}
+              <div className="text-sm sm:text-base text-slate-100 leading-relaxed">
+                <span className="font-semibold text-[#FFB800] mr-1.5">JARVIS:</span>
+                <span>{liveCaptionJarvis}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-center gap-2">
+              {[
+                'আমার হার্ট রেট ও স্টেপ কত?',
+                'পরিবার ও পরিচিতি গার্ড চেক করো',
+                'স্ক্যান করে প্রোডাক্ট ডিটেইলস বলো'
+              ].map((sample, i) => (
+                <button
+                  key={i}
+                  onClick={() => handleSendMessage(sample)}
+                  className="px-3 py-1.5 rounded-full bg-[#0B192C] hover:bg-slate-800 border border-slate-700 text-xs text-slate-300"
+                >
+                  "{sample}"
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-center gap-4 pb-2">
+            <button
+              onClick={() => {
+                const next = !liveMicListening;
+                setLiveMicListening(next);
+                setOrbState(next ? 'LISTENING' : 'STANDBY');
+              }}
+              className={`p-4 rounded-full border transition ${
+                liveMicListening
+                  ? 'bg-[#0B192C] border-[#00E5FF]/40 text-[#00E5FF]'
+                  : 'bg-slate-900 border-slate-700 text-slate-400'
+              }`}
+            >
+              {liveMicListening ? <Mic className="w-6 h-6" /> : <MicOff className="w-6 h-6" />}
+            </button>
+
+            <button
+              onClick={handleBargeIn}
+              className="px-5 py-3.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-300 text-xs font-semibold flex items-center gap-2"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Interrupt (Barge-in)</span>
+            </button>
+
+            <button
+              onClick={() => {
+                if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                  window.speechSynthesis.cancel();
+                }
+                setLiveAgentMode(false);
+                setOrbState('STANDBY');
+              }}
+              className="p-4 rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow-lg"
+            >
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* GEMINI-STYLE SLIDE-OUT NAVIGATION DRAWER                              */}
+      {/* ===================================================================== */}
+      {navDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setNavDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[82vw] bg-[#1E1F20] h-full flex flex-col justify-between p-4 border-r border-[#333537]">
+            <div className="space-y-4 overflow-y-auto">
+              <div className="flex items-center justify-between">
+                <span className="text-base font-semibold text-[#E3E3E3] px-2">JARVIS Workspace</span>
+                <button
+                  onClick={() => setNavDrawerOpen(false)}
+                  className="p-2 rounded-full hover:bg-[#282A2C] text-[#C4C7C5]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <button
+                onClick={() => {
+                  setMessages([
+                    {
+                      id: Date.now(),
+                      sender: 'jarvis',
+                      text: 'নতুন সেশন শুরু হয়েছে, Boss। বলুন কীভাবে সাহায্য করতে পারি?',
+                      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    }
+                  ]);
+                  setNavDrawerOpen(false);
+                }}
+                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full bg-[#282A2C] hover:bg-[#333537] text-sm font-medium text-[#E3E3E3] transition"
+              >
+                <MessageSquare className="w-4 h-4 text-[#00E5FF]" />
+                <span>New chat</span>
+              </button>
+
+              <div className="pt-2">
+                <p className="px-3 py-1.5 text-[11px] font-medium text-[#8E918F]">JARVIS Capabilities</p>
+                <div className="space-y-1">
+                  {/* Universal Smartwatch & Fitband Hub */}
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('watch'); }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-full bg-emerald-950/50 hover:bg-emerald-950/80 border border-emerald-500/35 text-sm text-emerald-300"
+                  >
+                    <span className="flex items-center gap-3 font-medium">
+                      <Watch className="w-4 h-4 text-emerald-400" />
+                      Smartwatch & Fitband Hub
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 font-bold">{connectedWatch.battery}%</span>
+                  </button>
+
+                  {/* Family & Known Contacts Identity Guard */}
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('family'); }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-full bg-[#282A2C]/80 hover:bg-[#282A2C] border border-[#FFB800]/30 text-sm text-[#FFB800]"
+                  >
+                    <span className="flex items-center gap-3 font-medium">
+                      <ScanFace className="w-4 h-4" />
+                      পরিবার ও পরিচিতি গার্ড
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#FFB800]/15">{familyMembers.length}</span>
+                  </button>
+
+                  {/* Admin Control Dashboard */}
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('admin'); }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-full bg-[#04101F] hover:bg-[#0B192C] border border-[#00E5FF]/35 text-sm text-[#00E5FF]"
+                  >
+                    <span className="flex items-center gap-3 font-medium">
+                      <Shield className="w-4 h-4 text-[#FFB800]" />
+                      Admin Control Dashboard
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#00E5FF]/15 text-[#00E5FF]">Unlocked</span>
+                  </button>
+
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); startLiveAgentSession(); }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-full hover:bg-[#282A2C] text-sm text-[#E3E3E3]"
+                  >
+                    <AudioWaveform className="w-4 h-4 text-emerald-400" />
+                    <span>Live Voice & Agent Mode</span>
+                  </button>
+
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('vision'); }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-full hover:bg-[#282A2C] text-sm text-[#E3E3E3]"
+                  >
+                    <Camera className="w-4 h-4 text-purple-400" />
+                    <span>Smart Camera Vision</span>
+                  </button>
+
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('security'); }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-full hover:bg-[#282A2C] text-sm text-[#E3E3E3]"
+                  >
+                    <span className="flex items-center gap-3">
+                      <ShieldAlert className="w-4 h-4 text-rose-400" />
+                      <span>Call & Notification Guard</span>
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">
+                      {securityAlerts.length}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('memory'); }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-full hover:bg-[#282A2C] text-sm text-[#E3E3E3]"
+                  >
+                    <Database className="w-4 h-4 text-amber-400" />
+                    <span>Saved Memory</span>
+                  </button>
+
+                  <button
+                    onClick={() => { setNavDrawerOpen(false); setActivePanel('soul'); }}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-full hover:bg-[#282A2C] text-sm text-[#E3E3E3]"
+                  >
+                    <Brain className="w-4 h-4 text-pink-400" />
+                    <span>Persona & Soul</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[#333537] space-y-1">
+              <button
+                onClick={() => { setNavDrawerOpen(false); setActivePanel('settings'); }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-full hover:bg-[#282A2C] text-sm text-[#E3E3E3]"
+              >
+                <Settings className="w-4 h-4 text-[#C4C7C5]" />
+                <span>Settings & Admin</span>
+              </button>
+              <div className="px-3 py-2 text-[11px] text-[#8E918F] truncate">
+                Admin: Jarvisintelligent00@gmail.com
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* FULLSCREEN FEATURE OVERLAYS (WATCH / FAMILY / ADMIN / VISION / ETC)   */}
+      {/* ===================================================================== */}
+      {activePanel !== 'none' && (
+        <div className="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-6">
+          <div className={`w-full ${activePanel === 'admin' || activePanel === 'watch' ? 'max-w-3xl bg-[#04101F] border-[#00E5FF]/35' : 'max-w-lg bg-slate-900 border-slate-700/80'} border rounded-3xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col`}>
+            {/* Panel Header */}
+            <div className={`flex items-center justify-between px-5 py-4 border-b ${activePanel === 'admin' || activePanel === 'watch' ? 'border-[#00E5FF]/20 bg-[#07182E]' : 'border-slate-800 bg-slate-900/90'}`}>
+              <div className="flex items-center gap-2.5">
+                {activePanel === 'watch' && <Watch className="w-5 h-5 text-emerald-400" />}
+                {activePanel === 'family' && <ScanFace className="w-5 h-5 text-[#FFB800]" />}
+                {activePanel === 'admin' && <Shield className="w-5 h-5 text-[#00E5FF]" />}
+                {activePanel === 'vision' && <Camera className="w-5 h-5 text-purple-400" />}
+                {activePanel === 'security' && <ShieldAlert className="w-5 h-5 text-rose-400" />}
+                {activePanel === 'memory' && <Database className="w-5 h-5 text-amber-400" />}
+                {activePanel === 'soul' && <Brain className="w-5 h-5 text-pink-400" />}
+                {activePanel === 'settings' && <Settings className="w-5 h-5 text-slate-300" />}
+                <div>
+                  <h2 className="font-bold text-sm tracking-wide uppercase text-slate-100">
+                    {activePanel === 'watch' && 'Universal Smartwatch & Fitband Companion Hub'}
+                    {activePanel === 'family' && 'নিজেসহ পরিবারের সবার পরিচিতি ও সম্পর্ক'}
+                    {activePanel === 'admin' && 'JARVIS Admin Control Panel'}
+                    {activePanel === 'vision' && 'Smart Camera Vision & Object Scanner'}
+                    {activePanel === 'security' && 'Real-Time Call & Notification Guard'}
+                    {activePanel === 'memory' && 'Saved Memory & Daily Tasks'}
+                    {activePanel === 'soul' && 'JARVIS Soul & Butler Persona'}
+                    {activePanel === 'settings' && 'System & Multi-AI Settings'}
+                  </h2>
+                  {activePanel === 'watch' && (
+                    <p className="text-[11px] text-emerald-300">
+                      Connected: {connectedWatch.name} • {connectedWatch.protocol}
+                    </p>
+                  )}
+                  {activePanel === 'admin' && (
+                    <p className="text-[11px] text-[#00E5FF]">Welcome to Command, Admin • Jarvisintelligent00@gmail.com</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {activePanel === 'watch' && (
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-[11px] font-semibold text-emerald-300 flex items-center gap-1">
+                    <BatteryCharging className="w-3.5 h-3.5" /> {connectedWatch.battery}%
+                  </span>
+                )}
+                <button
+                  onClick={() => setActivePanel('none')}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Panel Body */}
+            <div className="p-5 overflow-y-auto space-y-4 text-sm">
+              {/* =============================================================== */}
+              {/* NEW: UNIVERSAL SMARTWATCH & FITBAND COMPANION HUB (ALL BRANDS)  */}
+              {/* =============================================================== */}
+              {activePanel === 'watch' && (
+                <div className="space-y-4">
+                  {/* Top Watch Sub-Navigation Tabs (Full Official Watch App Features) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#00E5FF]/15">
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: 'vitals', label: 'Health & Vitals', icon: Heart },
+                        { id: 'devices', label: 'All Brands Connect', icon: Bluetooth },
+                        { id: 'workouts', label: 'Workouts', icon: Dumbbell },
+                        { id: 'faces', label: 'Watch Faces', icon: Palette },
+                        { id: 'controls', label: 'Watch Alerts & Remote', icon: Vibrate }
+                      ].map(tab => {
+                        const IconComp = tab.icon;
+                        return (
+                          <button
+                            key={tab.id}
+                            onClick={() => setWatchTab(tab.id)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+                              watchTab === tab.id
+                                ? 'bg-emerald-400 text-[#04101F]'
+                                : 'bg-[#0B192C] text-slate-300 hover:bg-[#102542] border border-[#00E5FF]/20'
+                            }`}
+                          >
+                            <IconComp className="w-3.5 h-3.5" />
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex gap-1.5">
+                      <button
+                        onClick={handleTriggerWatchPulse}
+                        className="px-2.5 py-1.5 rounded-xl bg-[#00E5FF]/20 hover:bg-[#00E5FF]/30 border border-[#00E5FF]/40 text-[#00E5FF] text-[11px] font-semibold flex items-center gap-1"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Sync Now
+                      </button>
+                      <button
+                        onClick={handleFindMyWatch}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 text-[11px] font-semibold flex items-center gap-1"
+                      >
+                        <Vibrate className="w-3 h-3" /> Find Watch
+                      </button>
+                    </div>
+                  </div>
+
+                  {watchActionFeedback && (
+                    <div className="rounded-2xl bg-emerald-950/40 border border-emerald-500/40 p-3 text-xs text-emerald-200">
+                      {watchActionFeedback}
+                    </div>
+                  )}
+
+                  {/* TAB 1: HEALTH & VITALS (OFFICIAL WATCH APP DASHBOARD) */}
+                  {watchTab === 'vitals' && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                        <div className="rounded-2xl bg-[#0B192C] border border-rose-500/30 p-3">
+                          <div className="flex items-center justify-between text-rose-400 text-xs">
+                            <span>Heart Rate</span>
+                            <Heart className="w-4 h-4 animate-pulse" />
+                          </div>
+                          <p className="text-2xl font-bold text-slate-100 mt-1">{watchVitals.heartRate} <span className="text-xs font-normal text-slate-400">BPM</span></p>
+                          <p className="text-[10px] text-slate-400 mt-0.5">Range: {watchVitals.hrMin}–{watchVitals.hrMax} BPM</p>
+                        </div>
+
+                        <div className="rounded-2xl bg-[#0B192C] border border-cyan-500/30 p-3">
+                          <div className="flex items-center justify-between text-[#00E5FF] text-xs">
+                            <span>SpO2 Oxygen</span>
+                            <Droplets className="w-4 h-4" />
+                          </div>
+                          <p className="text-2xl font-bold text-slate-100 mt-1">{watchVitals.spo2}<span className="text-xs font-normal text-slate-400">%</span></p>
+                          <p className="text-[10px] text-emerald-400 mt-0.5">Normal Saturation</p>
+                        </div>
+
+                        <div className="rounded-2xl bg-[#0B192C] border border-emerald-500/30 p-3">
+                          <div className="flex items-center justify-between text-emerald-400 text-xs">
+                            <span>Daily Steps</span>
+                            <Footprints className="w-4 h-4" />
+                          </div>
+                          <p className="text-2xl font-bold text-slate-100 mt-1">{watchVitals.steps.toLocaleString()}</p>
+                          <p className="text-[10px] text-slate-400 mt-0.5">Goal: {watchVitals.stepGoal.toLocaleString()} ({watchVitals.distanceKm} km)</p>
+                        </div>
+
+                        <div className="rounded-2xl bg-[#0B192C] border border-purple-500/30 p-3">
+                          <div className="flex items-center justify-between text-purple-400 text-xs">
+                            <span>Sleep Score</span>
+                            <Moon className="w-4 h-4" />
+                          </div>
+                          <p className="text-2xl font-bold text-slate-100 mt-1">{watchVitals.sleepScore}<span className="text-xs font-normal text-slate-400">/100</span></p>
+                          <p className="text-[10px] text-slate-400 mt-0.5">Duration: {watchVitals.sleepHours}</p>
+                        </div>
+                      </div>
+
+                      {/* Step Progress Bar & Calories/Stress */}
+                      <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                            <Flame className="w-4 h-4 text-[#FFB800]" />
+                            আজকের অ্যাক্টিভিটি লক্ষ্য ({Math.min(100, Math.round((watchVitals.steps / watchVitals.stepGoal) * 100))}%)
+                          </span>
+                          <span className="text-slate-400">Calories: <strong className="text-[#FFB800]">{watchVitals.calories} kcal</strong> • Stress: <strong className="text-emerald-400">{watchVitals.stressLevel} (Low)</strong></span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#00E5FF] to-emerald-400 transition-all"
+                            style={{ width: `${Math.min(100, Math.round((watchVitals.steps / watchVitals.stepGoal) * 100))}%` }}
+                          />
+                        </div>
+                        <p className="text-xs text-slate-300 bg-[#04101F] p-2.5 rounded-xl border border-slate-800">
+                          <strong className="text-[#00E5FF]">JARVIS AI Health Insight:</strong> আপনার ঘুম ও হার্ট রেট চমৎকার অবস্থায় আছে Boss। লক্ষ্য পূরণে আর মাত্র <strong>{Math.max(0, watchVitals.stepGoal - watchVitals.steps)}</strong> স্টেপ বাকি!
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: UNIVERSAL MULTI-BRAND WATCH & FITBAND SCANNER */}
+                  {watchTab === 'devices' && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs text-slate-300">
+                          যেকোনো কোম্পানির স্মার্টওয়াচ বা ফিটব্যান্ড (Xiaomi, HONOR, Huawei, Samsung, Amazfit, WearOS, boAt, Noise, Fire-Boltt, Garmin) স্ক্যান করে কানেক্ট করুন:
+                        </p>
+                        <button
+                          onClick={() => {
+                            setIsScanningWatches(true);
+                            setTimeout(() => setIsScanningWatches(false), 900);
+                          }}
+                          className="px-3 py-1.5 rounded-xl bg-[#00E5FF] text-[#04101F] font-bold text-xs shrink-0 ml-2"
+                        >
+                          {isScanningWatches ? 'Scanning BLE...' : 'Scan Watches'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {nearbyWatches.map(dev => {
+                          const isCurrent = connectedWatch.id === dev.id;
+                          return (
+                            <div
+                              key={dev.id}
+                              className={`rounded-2xl p-3 border flex items-center justify-between transition ${
+                                isCurrent
+                                  ? 'bg-emerald-950/35 border-emerald-500/50'
+                                  : 'bg-[#0B192C] border-slate-800'
+                              }`}
+                            >
+                              <div className="space-y-0.5 text-xs">
+                                <p className="font-bold text-slate-100 flex items-center gap-2">
+                                  {dev.name}
+                                  {isCurrent && (
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px]">
+                                      Connected
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-slate-400">{dev.brand} • {dev.protocol}</p>
+                                <p className="text-[11px] text-slate-500">Battery: {dev.battery}% • Signal: {dev.rssi}</p>
+                              </div>
+
+                              <button
+                                onClick={() => {
+                                  setConnectedWatch({
+                                    ...dev,
+                                    connected: true,
+                                    lastSync: 'Just now'
+                                  });
+                                  const msg = `${dev.name} সফলভাবে JARVIS-এর সাথে কানেক্ট হয়েছে Boss!`;
+                                  setWatchActionFeedback(msg);
+                                  speakJarvis(msg);
+                                }}
+                                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                                  isCurrent
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                    : 'bg-[#00E5FF] hover:bg-[#33ECFF] text-[#04101F]'
+                                }`}
+                              >
+                                {isCurrent ? 'Active' : 'Connect'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 3: WORKOUTS & LIVE COACHING */}
+                  {watchTab === 'workouts' && (
+                    <div className="space-y-3">
+                      {activeWorkout ? (
+                        <div className="rounded-2xl bg-emerald-950/40 border border-emerald-500/50 p-4 text-center space-y-3">
+                          <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                            Live Workout Active: {activeWorkout.type}
+                          </p>
+                          <p className="text-3xl font-mono font-bold text-slate-100">
+                            {formatDuration(activeWorkout.seconds)}
+                          </p>
+                          <div className="flex justify-center gap-6 text-xs text-slate-300">
+                            <span>Heart Rate: <strong className="text-rose-400">{watchVitals.heartRate} BPM</strong></span>
+                            <span>Burned: <strong className="text-[#FFB800]">{activeWorkout.calories} kcal</strong></span>
+                          </div>
+                          <button
+                            onClick={() => {
+                              const summary = `${activeWorkout.type} ওয়ার্কআউট সম্পন্ন! সময়: ${formatDuration(activeWorkout.seconds)}, ক্যালোরি বার্ন: ${activeWorkout.calories} kcal।`;
+                              setActiveWorkout(null);
+                              setWatchActionFeedback(summary);
+                              speakJarvis(summary);
+                            }}
+                            className="px-5 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+                          >
+                            Stop & Save Workout
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {[
+                            { name: 'Outdoor Walk', desc: 'GPS + Step & HR Zone' },
+                            { name: 'Outdoor Run', desc: 'Pace + Cadence + Voice Coach' },
+                            { name: 'Cycling', desc: 'Speed + Endurance HR' },
+                            { name: 'Gym & Strength', desc: 'Calorie & Recovery Timer' }
+                          ].map(w => (
+                            <button
+                              key={w.name}
+                              onClick={() => {
+                                setActiveWorkout({ type: w.name, seconds: 0, calories: 0 });
+                                speakJarvis(`${w.name} শুরু হয়েছে Boss। আমি আপনার হার্ট রেট ও ক্যালোরি মনিটর করছি।`);
+                              }}
+                              className="rounded-2xl bg-[#0B192C] hover:bg-[#102542] border border-[#00E5FF]/25 p-3.5 text-left space-y-1 transition"
+                            >
+                              <p className="font-bold text-xs text-[#00E5FF] flex items-center justify-between">
+                                {w.name}
+                                <Play className="w-3.5 h-3.5" />
+                              </p>
+                              <p className="text-[11px] text-slate-400">{w.desc}</p>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* TAB 4: WATCH FACES & DIAL STUDIO */}
+                  {watchTab === 'faces' && (
+                    <div className="space-y-3">
+                      <p className="text-xs text-slate-400">
+                        আপনার স্মার্টওয়াচের ডায়াল বা ওয়াচ ফেস পরিবর্তন করুন:
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {[
+                          { name: 'JARVIS Arc Reactor Gold', accent: 'from-[#FFB800] to-amber-700', desc: 'Liquid Gold HUD + Live HR & Steps' },
+                          { name: 'Cyber Telemetry Cyan', accent: 'from-[#00E5FF] to-blue-800', desc: 'Neon Cyan Digital + Battery & SpO2' },
+                          { name: 'Stealth Minimal Dark', accent: 'from-slate-600 to-slate-900', desc: 'AMOLED Battery Saver Dial' }
+                        ].map(face => {
+                          const active = selectedWatchFace === face.name;
+                          return (
+                            <div
+                              key={face.name}
+                              className={`rounded-2xl p-3.5 border space-y-2 ${
+                                active ? 'bg-[#0B192C] border-[#FFB800]' : 'bg-[#0B192C]/60 border-slate-800'
+                              }`}
+                            >
+                              <div className={`w-14 h-14 mx-auto rounded-full bg-gradient-to-br ${face.accent} flex items-center justify-center text-[10px] font-bold text-[#04101F] shadow-lg`}>
+                                09:57
+                              </div>
+                              <p className="font-bold text-xs text-center text-slate-100">{face.name}</p>
+                              <p className="text-[10px] text-center text-slate-400">{face.desc}</p>
+                              <button
+                                onClick={() => {
+                                  setSelectedWatchFace(face.name);
+                                  const msg = `ওয়াচ ফেস "${face.name}" আপনার ${connectedWatch.name}-এ সেট করা হয়েছে।`;
+                                  setWatchActionFeedback(msg);
+                                  speakJarvis(msg);
+                                }}
+                                className={`w-full py-1.5 rounded-xl text-xs font-bold ${
+                                  active ? 'bg-[#FFB800] text-[#04101F]' : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                                }`}
+                              >
+                                {active ? 'Applied' : 'Apply Dial'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 5: WATCH ALERTS, REMINDERS & PHONE REMOTE */}
+                  {watchTab === 'controls' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-2">
+                        <p className="text-xs font-bold uppercase text-[#00E5FF]">Notifications & Health Reminders</p>
+                        {[
+                          { key: 'callAlerts', label: 'Incoming Call & Caller ID Vibrate' },
+                          { key: 'whatsappAlerts', label: 'WhatsApp / SMS / Messenger Sync' },
+                          { key: 'jarvisSecurityAlerts', label: 'JARVIS Intruder & Scam Watch Alert' },
+                          { key: 'sedentaryReminder', label: 'Sedentary (Stand & Walk) Reminder' },
+                          { key: 'waterReminder', label: 'Drink Water Hydration Reminder' },
+                          { key: 'raiseToWake', label: 'Raise Wrist to Wake Screen' },
+                          { key: 'dndMode', label: 'Do Not Disturb (DND) on Watch' }
+                        ].map(item => (
+                          <div key={item.key} className="flex items-center justify-between text-xs py-1">
+                            <span className="text-slate-200">{item.label}</span>
+                            <button
+                              onClick={() => setWatchSettings(prev => ({ ...prev, [item.key]: !prev[item.key] }))}
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                watchSettings[item.key]
+                                  ? 'bg-emerald-400 text-[#04101F]'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {watchSettings[item.key] ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-2.5">
+                        <p className="text-xs font-bold uppercase text-[#00E5FF]">Watch-to-Phone Remote Tools</p>
+                        <button
+                          onClick={() => {
+                            const msg = 'স্মার্টওয়াচ রিমোট শাটার থেকে ফোনের ক্যামেরায় ছবি তোলা হয়েছে Boss!';
+                            setWatchActionFeedback(msg);
+                            speakJarvis(msg);
+                          }}
+                          className="w-full py-2.5 px-3 rounded-xl bg-[#04101F] hover:bg-slate-900 border border-slate-700 text-xs text-slate-200 flex items-center justify-between"
+                        >
+                          <span className="flex items-center gap-2"><Camera className="w-4 h-4 text-purple-400" /> Remote Camera Shutter</span>
+                          <span className="text-[10px] text-[#00E5FF]">Trigger</span>
+                        </button>
+
+                        <div className="rounded-xl bg-[#04101F] border border-slate-800 p-3 space-y-2">
+                          <p className="text-xs text-slate-300 flex items-center gap-1.5">
+                            <Music className="w-4 h-4 text-[#FFB800]" /> Watch Music Controller
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => setWatchActionFeedback('Watch Remote: Music Play/Pause toggled.')}
+                              className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 flex items-center justify-center gap-1"
+                            >
+                              <Play className="w-3.5 h-3.5" /> Play / Pause
+                            </button>
+                            <button
+                              onClick={() => setWatchActionFeedback('Watch Remote: Skipped to Next Track.')}
+                              className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 flex items-center justify-center gap-1"
+                            >
+                              <SkipForward className="w-3.5 h-3.5" /> Next Track
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* POINT 10: FAMILY & KNOWN CONTACTS IDENTITY SYSTEM */}
+              {activePanel === 'family' && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl bg-[#04101F] border border-[#00E5FF]/30 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#00E5FF] flex items-center gap-1.5">
+                        <BellRing className="w-4 h-4 text-[#FFB800]" />
+                        লাইভ ফেস স্ক্যান ও অ্যালার্ম গার্ড
+                      </span>
+                      <button
+                        onClick={() => setSentryAlarmArmed(!sentryAlarmArmed)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                          sentryAlarmArmed
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {sentryAlarmArmed ? 'Alarm Guard: ON' : 'Alarm Guard: OFF'}
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      ক্যামেরার সামনে কেউ দাঁড়ালে জার্ভিস তার মুখ স্ক্যান করে এই তালিকায় খুঁজবে—<strong>খুঁজে পেলে</strong> নির্ধারিত নামে ডাকবে ও <strong>অ্যালার্ম ট্রিগার করবে না</strong>; আর <strong>খুঁজে না পেলে অ্যালার্ম ট্রিগার করবে</strong>।
+                    </p>
+
+                    <div className="grid grid-cols-3 gap-2 pt-1">
+                      <button
+                        onClick={() => handleSimulateFaceScan('known-self')}
+                        className="py-2 px-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold"
+                      >
+                        স্ক্যান: নিজে (Boss)
+                      </button>
+                      <button
+                        onClick={() => handleSimulateFaceScan('known-family')}
+                        className="py-2 px-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-[11px] font-semibold"
+                      >
+                        স্ক্যান: পরিবার
+                      </button>
+                      <button
+                        onClick={() => handleSimulateFaceScan('unknown')}
+                        className="py-2 px-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-rose-300 text-[11px] font-semibold"
+                      >
+                        স্ক্যান: অপরিচিত
+                      </button>
+                    </div>
+
+                    {faceScanResult && (
+                      <div className={`mt-2 rounded-xl p-3 border text-xs ${
+                        faceScanResult.status === 'KNOWN'
+                          ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                          : 'bg-rose-950/60 border-rose-500/50 text-rose-200'
+                      }`}>
+                        <p className="font-bold mb-0.5">
+                          {faceScanResult.status === 'KNOWN'
+                            ? '✅ পরিচিত ব্যক্তি শনাক্ত (অ্যালার্ম ট্রিগার হয়নি)'
+                            : '🚨 অপরিচিত ব্যক্তি শনাক্ত (অ্যালার্ম ট্রিগার হয়েছে!)'}
+                        </p>
+                        <p>{faceScanResult.message}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold uppercase text-slate-400">সংরক্ষিত পরিচিতি ও পরিবার তালিকা ({familyMembers.length})</p>
+                    {familyMembers.map(member => (
+                      <div key={member.id} className="rounded-2xl bg-slate-950 border border-slate-800 p-3 flex items-center gap-3">
+                        <img
+                          src={member.photo}
+                          alt={member.fullName}
+                          className="w-12 h-12 rounded-full object-cover border border-[#FFB800]/50 shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 text-xs space-y-0.5">
+                          <div className="flex items-center justify-between">
+                            <p className="font-bold text-slate-100 truncate">{member.fullName}</p>
+                            {member.id !== 'fam-1' && (
+                              <button
+                                onClick={() => setFamilyMembers(prev => prev.filter(m => m.id !== member.id))}
+                                className="text-[11px] text-rose-400 hover:underline"
+                              >
+                                মুছুন
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-slate-400">
+                            বয়স: <span className="text-slate-200">{member.age}</span> • সম্পর্ক: <span className="text-cyan-300">{member.relation}</span>
+                          </p>
+                          <p className="text-[#FFB800]">
+                            জারভিস ডাকবে: <strong>"{member.callAs}"</strong>
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleAddFamilyMember} className="rounded-2xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5">
+                    <p className="text-xs font-bold uppercase text-cyan-400">নতুন সদস্য যোগ করুন (ছবি, নাম, বয়স, সম্পর্ক ও ডাকনাম)</p>
+                    <div className="flex items-center gap-2">
+                      <label className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-cyan-300 cursor-pointer hover:border-cyan-500 shrink-0">
+                        ছবি বাছাই করুন
+                        <input type="file" accept="image/*" onChange={handleUploadFamilyPhotoFile} className="hidden" />
+                      </label>
+                      <input
+                        type="text"
+                        value={newPhotoUrl}
+                        onChange={(e) => setNewPhotoUrl(e.target.value)}
+                        placeholder="অথবা ছবির লিংক দিন (ঐচ্ছিক)"
+                        className="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        value={newFullName}
+                        onChange={(e) => setNewFullName(e.target.value)}
+                        placeholder="তার পুরো নাম"
+                        className="col-span-2 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                      />
+                      <input
+                        type="text"
+                        value={newAge}
+                        onChange={(e) => setNewAge(e.target.value)}
+                        placeholder="বয়স"
+                        className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={newRelation}
+                        onChange={(e) => setNewRelation(e.target.value)}
+                        placeholder="ইউজারের কী হয় (যেমন: মা / বোন)"
+                        className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                      />
+                      <input
+                        type="text"
+                        value={newCallAs}
+                        onChange={(e) => setNewCallAs(e.target.value)}
+                        placeholder="জারভিস কী বলে ডাকবে?"
+                        className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs"
+                    >
+                      পরিচিতি ও পরিবার তালিকায় সেভ করুন
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {/* ADMIN CONTROL DASHBOARD */}
+              {activePanel === 'admin' && (
+                <>
+                  {!adminUnlocked ? (
+                    <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/30 p-5 text-center space-y-3">
+                      <Lock className="w-8 h-8 text-[#FFB800] mx-auto" />
+                      <h3 className="font-bold text-base text-slate-100">6-Character Admin License Hard Gate</h3>
+                      <p className="text-xs text-slate-400">
+                        Only Owner (Arafat • Bangladesh) can unlock the Admin Control Panel using the 6-character Admin Key.
+                      </p>
+                      <div className="flex max-w-xs mx-auto gap-2">
+                        <input
+                          type="password"
+                          maxLength={6}
+                          value={adminKeyInput}
+                          onChange={(e) => setAdminKeyInput(e.target.value.toUpperCase())}
+                          placeholder="6-Char Key"
+                          className="flex-1 rounded-xl bg-[#04101F] border border-[#00E5FF]/40 px-3 py-2 text-center tracking-widest text-sm text-[#00E5FF] focus:outline-none"
+                        />
+                        <button
+                          onClick={() => {
+                            if (adminKeyInput.trim().length === 6) {
+                              setAdminUnlocked(true);
+                              setAdminKeyInput('');
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-[#00E5FF] text-[#04101F] font-bold text-xs"
+                        >
+                          Unlock
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#00E5FF]/15">
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { id: 'overview', label: 'Overview', icon: Activity },
+                            { id: 'users', label: 'Users & Licenses', icon: Users },
+                            { id: 'config', label: 'System Config', icon: Sliders },
+                            { id: 'logs', label: 'Activity Logs', icon: Terminal }
+                          ].map(tab => {
+                            const IconComp = tab.icon;
+                            return (
+                              <button
+                                key={tab.id}
+                                onClick={() => setAdminTab(tab.id)}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
+                                  adminTab === tab.id
+                                    ? 'bg-[#00E5FF] text-[#04101F]'
+                                    : 'bg-[#0B192C] text-slate-300 hover:bg-[#102542] border border-[#00E5FF]/20'
+                                }`}
+                              >
+                                <IconComp className="w-3.5 h-3.5" />
+                                {tab.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          onClick={() => setAdminUnlocked(false)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-950/60 border border-rose-500/30 text-[11px] text-rose-300 hover:bg-rose-900/60"
+                        >
+                          Lock Panel
+                        </button>
+                      </div>
+
+                      {adminTab === 'overview' && (
+                        <div className="space-y-4">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/25 p-3">
+                              <p className="text-[11px] text-slate-400">Active Agents</p>
+                              <p className="text-xl font-bold text-[#00E5FF] mt-0.5">5 Online</p>
+                              <p className="text-[10px] text-emerald-400">Core • Watch • FaceID • Guard</p>
+                            </div>
+                            <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/25 p-3">
+                              <p className="text-[11px] text-slate-400">System Integrity</p>
+                              <p className="text-xl font-bold text-emerald-400 mt-0.5">99.8%</p>
+                              <p className="text-[10px] text-slate-400">AES-256 + White-Hat Shield</p>
+                            </div>
+                            <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/25 p-3">
+                              <p className="text-[11px] text-slate-400">Wearable Bridge</p>
+                              <p className="text-xl font-bold text-emerald-300 mt-0.5">{connectedWatch.battery}%</p>
+                              <p className="text-[10px] text-slate-400 truncate">{connectedWatch.name}</p>
+                            </div>
+                            <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/25 p-3">
+                              <p className="text-[11px] text-slate-400">Family Identity</p>
+                              <p className="text-xl font-bold text-[#FFB800] mt-0.5">{familyMembers.length} Enrolled</p>
+                              <p className="text-[10px] text-slate-400">Unknown Face Alarm Armed</p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {adminTab === 'users' && (
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                          <div className="md:col-span-5 rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3 space-y-2">
+                            <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">Users Directory</p>
+                            <div className="space-y-1.5">
+                              {managedUsers.map(u => (
+                                <button
+                                  key={u.id}
+                                  onClick={() => setSelectedUserId(u.id)}
+                                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-left text-xs transition ${
+                                    selectedManagedUser.id === u.id
+                                      ? 'bg-[#00E5FF]/15 border border-[#00E5FF] text-slate-100'
+                                      : 'bg-[#04101F] border border-slate-800 text-slate-300 hover:border-slate-700'
+                                  }`}
+                                >
+                                  <div>
+                                    <p className="font-semibold">{u.name}</p>
+                                    <p className="text-[10px] text-slate-400">{u.country}</p>
+                                  </div>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    u.tier === 'Admin'
+                                      ? 'bg-[#FFB800]/20 text-[#FFB800]'
+                                      : u.tier === 'Premium'
+                                      ? 'bg-[#00E5FF]/20 text-[#00E5FF]'
+                                      : 'bg-slate-800 text-slate-300'
+                                  }`}>
+                                    {u.tier}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="md:col-span-7 rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-10 h-10 rounded-full bg-[#04101F] border border-[#00E5FF]/40 flex items-center justify-center font-bold text-[#00E5FF]">
+                                {selectedManagedUser.name.charAt(0)}
+                              </div>
+                              <div>
+                                <p className="font-bold text-sm text-slate-100">{selectedManagedUser.name}</p>
+                                <p className="text-xs text-slate-400">{selectedManagedUser.country} • {selectedManagedUser.links.join(', ')}</p>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-3 gap-2">
+                              {['Normal', 'Premium', 'Admin'].map(tierOption => {
+                                const disabled = tierOption === 'Admin' && selectedManagedUser.id !== 'usr-arafat';
+                                const active = selectedManagedUser.tier === tierOption;
+                                return (
+                                  <button
+                                    key={tierOption}
+                                    disabled={disabled}
+                                    onClick={() => handleChangeUserTier(selectedManagedUser.id, tierOption)}
+                                    className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
+                                      active
+                                        ? 'bg-[#00E5FF] text-[#04101F] border-[#00E5FF]'
+                                        : disabled
+                                        ? 'bg-slate-900/40 border-slate-800 text-slate-600 cursor-not-allowed'
+                                        : 'bg-[#04101F] border-slate-700 text-slate-300 hover:border-[#00E5FF]/50'
+                                    }`}
+                                  >
+                                    {tierOption === 'Admin' ? 'Admin (Owner)' : tierOption}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="rounded-xl bg-[#04101F] border border-[#00E5FF]/30 p-3 space-y-2">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-slate-400 flex items-center gap-1.5">
+                                  <KeyRound className="w-3.5 h-3.5 text-[#FFB800]" />
+                                  6-Char License Key & Memory Recovery
+                                </span>
+                                <span className="text-emerald-400 font-semibold">{selectedManagedUser.recovery}</span>
+                              </div>
+                              <div className="flex items-center justify-between bg-[#0B192C] px-3 py-2 rounded-lg border border-slate-800">
+                                <code className="text-sm font-mono font-bold tracking-widest text-[#00E5FF]">
+                                  {selectedManagedUser.keyMasked}
+                                </code>
+                                <span className="text-[11px] text-emerald-400">{selectedManagedUser.status}</span>
+                              </div>
+                              <button
+                                onClick={() => handleGenerate6CharKey(selectedManagedUser.id)}
+                                className="w-full py-2 rounded-xl bg-[#00E5FF] hover:bg-[#33ECFF] text-[#04101F] font-bold text-xs flex items-center justify-center gap-1.5 transition"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                GENERATE / REISSUE 6-CHAR KEY
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {adminTab === 'config' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-2">
+                            <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">Global Parameters</p>
+                            {[
+                              { param: 'Admin System Email', val: 'Jarvisintelligent00@gmail.com' },
+                              { param: 'Watch / Fitband Engine', val: 'Universal BLE GATT + Health Connect' },
+                              { param: 'License Key Format', val: '6-Char SHA-256 Hard Gate' },
+                              { param: 'Security Encryption', val: 'AES-256 Local + Cloud' }
+                            ].map((item, idx) => (
+                              <div key={idx} className="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/70 last:border-0">
+                                <span className="text-slate-400">{item.param}</span>
+                                <span className="font-semibold text-slate-100">{item.val}</span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-2">
+                            <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">AI Skills Registry</p>
+                            {[
+                              { key: 'voiceFirst', label: 'Advanced Voice & Barge-in' },
+                              { key: 'universalWatchSync', label: 'Universal Smartwatch & Fitband Sync' },
+                              { key: 'autoMultilingual', label: 'Auto Bangla / Hindi / English' },
+                              { key: 'familyIdentityGuard', label: 'Family Identity & Unknown Alarm' },
+                              { key: 'offlineFallback', label: 'Offline Dual-Core & Task Queue' },
+                              { key: 'threatFirewall', label: 'Real-Time Call & Link Shield' }
+                            ].map(skill => (
+                              <div key={skill.key} className="flex items-center justify-between text-xs py-1">
+                                <span className="text-slate-200">{skill.label}</span>
+                                <button
+                                  onClick={() => setSystemSkills(prev => ({ ...prev, [skill.key]: !prev[skill.key] }))}
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold transition ${
+                                    systemSkills[skill.key]
+                                      ? 'bg-[#00E5FF] text-[#04101F]'
+                                      : 'bg-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {systemSkills[skill.key] ? 'ON' : 'OFF'}
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {adminTab === 'logs' && (
+                        <div className="rounded-2xl bg-[#0B192C] border border-[#00E5FF]/20 p-3.5 space-y-2">
+                          <p className="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">Live System & Watch Activity Logs</p>
+                          <div className="space-y-2">
+                            {adminLogs.map(log => (
+                              <div key={log.id} className="flex items-center justify-between rounded-xl bg-[#04101F] border border-slate-800 px-3 py-2 text-xs">
+                                <div>
+                                  <span className="font-bold text-[#00E5FF] mr-2">[{log.agent}]</span>
+                                  <span className="text-slate-200">{log.action}</span>
+                                </div>
+                                <div className="text-right shrink-0 ml-2">
+                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-semibold">
+                                    {log.status}
+                                  </span>
+                                  <p className="text-[10px] text-slate-500 mt-0.5">{log.time}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* SMART CAMERA VISION SCANNER */}
+              {activePanel === 'vision' && (
+                <>
+                  <p className="text-xs text-slate-400">
+                    ক্যামেরার সামনে ধরা যেকোনো পণ্য বা বস্তুর নাম লিখুন—জার্ভিস গ্লোবাল সার্চ করে দাম, কাজ, উপাদান এবং মানুষের জন্য কতটুকু নিরাপদ বা ক্ষতিকর তার রিপোর্ট দেবে।
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={visionInput}
+                      onChange={(e) => setVisionInput(e.target.value)}
+                      placeholder="যেমন: Vitamin C Serum / Energy Drink..."
+                      className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-purple-500"
+                    />
+                    <button
+                      onClick={() => handleRunVisionScan()}
+                      className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold"
+                    >
+                      Scan
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {['Organic Green Tea', 'High-Caffeine Energy Drink', 'Paracetamol 500mg'].map(item => (
+                      <button
+                        key={item}
+                        onClick={() => {
+                          setVisionInput(item);
+                          handleRunVisionScan(item);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300"
+                      >
+                        Try: {item}
+                      </button>
+                    ))}
+                  </div>
+
+                  {visionReport && (
+                    <div className="rounded-2xl bg-slate-950 border border-purple-500/40 p-4 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-sm text-purple-300">{visionReport.productName}</span>
+                        <span className={`px-2 py-0.5 rounded-full font-semibold ${
+                          visionReport.safetyVerdict.includes('SAFE')
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-amber-500/20 text-amber-300'
+                        }`}>
+                          {visionReport.safetyVerdict}
+                        </span>
+                      </div>
+                      <p><strong className="text-slate-400">বাজারদর (Market Price):</strong> {visionReport.estimatedPrice}</p>
+                      <p><strong className="text-slate-400">কাজ (Purpose):</strong> {visionReport.purpose}</p>
+                      <p><strong className="text-slate-400">উপাদান (Ingredients):</strong> {visionReport.ingredients}</p>
+                      <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-200">
+                        <strong className="text-cyan-400 block mb-0.5">স্বাস্থ্য ও নিরাপত্তা বিশ্লেষণ:</strong>
+                        {visionReport.healthDetails}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* REAL-TIME CALL & NOTIFICATION SECURITY GUARD */}
+              {activePanel === 'security' && (
+                <>
+                  <div className="flex items-center justify-between rounded-xl bg-emerald-950/30 border border-emerald-500/30 p-3 text-xs">
+                    <div className="flex items-center gap-2 text-emerald-300">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Active Protection: {isOnline ? 'Online + Offline Rules + Watch Alert' : 'Offline Local Firewall'}</span>
+                    </div>
+                    <span className="font-semibold text-emerald-400">24/7 ON</span>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {securityAlerts.map(alert => (
+                      <div key={alert.id} className="rounded-2xl bg-slate-950 border border-rose-500/30 p-3.5 space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-rose-400 font-semibold">{alert.type} • {alert.source}</span>
+                          <span className="text-slate-500">{alert.time}</span>
+                        </div>
+                        <p className="font-semibold text-slate-100 text-xs">{alert.title}</p>
+                        <p className="text-xs text-slate-400">{alert.detail}</p>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* SAVED MEMORY */}
+              {activePanel === 'memory' && (
+                <>
+                  <div className="space-y-2">
+                    {memories.map((m, idx) => (
+                      <div key={idx} className="flex items-start justify-between gap-2 rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs">
+                        <span className="text-slate-200">{m}</span>
+                        <button
+                          onClick={() => setMemories(prev => prev.filter((_, i) => i !== idx))}
+                          className="text-slate-500 hover:text-rose-400"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newMemoryInput.trim()) return;
+                      setMemories(prev => [...prev, newMemoryInput.trim()]);
+                      setNewMemoryInput('');
+                    }}
+                    className="flex gap-2 pt-2"
+                  >
+                    <input
+                      type="text"
+                      value={newMemoryInput}
+                      onChange={(e) => setNewMemoryInput(e.target.value)}
+                      placeholder="Add new memory or daily task..."
+                      className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-amber-500"
+                    />
+                    <button type="submit" className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">
+                      Save
+                    </button>
+                  </form>
+                </>
+              )}
+
+              {/* SOUL & BUTLER PERSONA */}
+              {activePanel === 'soul' && (
+                <div className="space-y-3 text-xs text-slate-300">
+                  <div className="rounded-2xl bg-slate-950 border border-slate-800 p-3.5 space-y-1.5">
+                    <p className="font-semibold text-cyan-400">Warm Butler & Emotional Intelligence</p>
+                    <p>JARVIS communicates like a loyal, living companion—warm and subtly witty in everyday chat, and calm, focused, and serious during security/health alerts or exam deadlines.</p>
+                  </div>
+                  <div className="rounded-2xl bg-slate-950 border border-slate-800 p-3.5 flex items-center justify-between">
+                    <div>
+                      <p className="font-semibold text-slate-100">Wake Word Detection ("Jarvis")</p>
+                      <p className="text-slate-400 text-[11px]">Hands-free activation with Edge Glow</p>
+                    </div>
+                    <button
+                      onClick={() => setWakeWordActive(!wakeWordActive)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                        wakeWordActive ? 'bg-cyan-600 text-white' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {wakeWordActive ? 'Enabled' : 'Disabled'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SETTINGS & ADMIN DEFAULT ACCOUNT */}
+              {activePanel === 'settings' && (
+                <div className="space-y-3 text-xs">
+                  <div className="rounded-2xl bg-slate-950 border border-cyan-500/30 p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-cyan-400 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5" /> Admin Default System Email
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-semibold">
+                        Admin License
+                      </span>
+                    </div>
+                    <p className="font-mono text-slate-100 text-sm">Jarvisintelligent00@gmail.com</p>
+                    <p className="text-slate-400">
+                      All official JARVIS social accounts and system/license emails operate exclusively through this default Admin account—never personal user accounts.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl bg-slate-950 border border-slate-800 p-3.5 space-y-2">
+                    <p className="font-semibold text-slate-200">Multi-AI, Wearable & Offline Architecture</p>
+                    <ul className="space-y-1 text-slate-400 list-disc pl-4">
+                      <li>Primary Brain: Google Gemini API + Live Search Grounding</li>
+                      <li>Universal Wearable Engine: BLE GATT + Health Connect + Notification Sync</li>
+                      <li>Offline Core: Local Intent Engine + Pending Task Queue</li>
+                      <li>Security Policy: Strict White-Hat & Privacy Shield</li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,76 +1,102 @@
 package com.example.ui.theme
 
-import android.os.Build
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import com.example.settings.AppThemeMode
 
 private val JarvisDarkColorScheme = darkColorScheme(
-    primary = JarvisCyan,
-    onPrimary = JarvisNavy,
-    primaryContainer = JarvisSurfaceElevated,
-    onPrimaryContainer = JarvisCyan,
-    secondary = JarvisGold,
-    onSecondary = JarvisNavy,
-    secondaryContainer = JarvisSurfaceElevated,
-    onSecondaryContainer = JarvisGold,
-    tertiary = JarvisEmerald,
-    onTertiary = JarvisNavy,
-    background = JarvisNavy,
-    onBackground = JarvisTextPrimary,
-    surface = JarvisSurface,
-    onSurface = JarvisTextPrimary,
-    surfaceVariant = JarvisSurfaceElevated,
-    onSurfaceVariant = JarvisTextMuted,
-    outline = JarvisBorder,
-    error = JarvisAlertRed,
-    onError = JarvisTextPrimary
+    primary = JarvisDarkPalette.primaryInk,
+    onPrimary = JarvisDarkPalette.onAccent,
+    primaryContainer = JarvisDarkPalette.surfaceElevated,
+    onPrimaryContainer = JarvisDarkPalette.textPrimary,
+    secondary = JarvisDarkPalette.secondaryInk,
+    onSecondary = JarvisDarkPalette.onAccent,
+    secondaryContainer = JarvisDarkPalette.surfaceElevated,
+    onSecondaryContainer = JarvisDarkPalette.textPrimary,
+    tertiary = JarvisDarkPalette.mutedInk,
+    onTertiary = JarvisDarkPalette.onAccent,
+    background = JarvisDarkPalette.background,
+    onBackground = JarvisDarkPalette.textPrimary,
+    surface = JarvisDarkPalette.surface,
+    onSurface = JarvisDarkPalette.textPrimary,
+    surfaceVariant = JarvisDarkPalette.surfaceElevated,
+    onSurfaceVariant = JarvisDarkPalette.textMuted,
+    outline = JarvisDarkPalette.border,
+    error = JarvisDarkPalette.alertRed,
+    onError = Color.White
 )
 
 private val JarvisLightColorScheme = lightColorScheme(
-    primary = JarvisCyan,
-    onPrimary = JarvisNavy,
-    primaryContainer = JarvisLightSurfaceElevated,
-    onPrimaryContainer = JarvisLightTextPrimary,
-    secondary = JarvisGold,
-    onSecondary = JarvisNavy,
-    secondaryContainer = JarvisLightSurfaceElevated,
-    onSecondaryContainer = JarvisLightTextPrimary,
-    tertiary = JarvisEmerald,
-    onTertiary = JarvisNavy,
-    background = JarvisLightBackground,
-    onBackground = JarvisLightTextPrimary,
-    surface = JarvisLightSurface,
-    onSurface = JarvisLightTextPrimary,
-    surfaceVariant = JarvisLightSurfaceElevated,
-    onSurfaceVariant = JarvisLightTextMuted,
-    outline = JarvisLightBorder,
-    error = JarvisAlertRed,
-    onError = JarvisLightTextPrimary
+    primary = JarvisLightPalette.primaryInk,
+    onPrimary = JarvisLightPalette.onAccent,
+    primaryContainer = JarvisLightPalette.surfaceElevated,
+    onPrimaryContainer = JarvisLightPalette.textPrimary,
+    secondary = JarvisLightPalette.secondaryInk,
+    onSecondary = JarvisLightPalette.onAccent,
+    secondaryContainer = JarvisLightPalette.surfaceElevated,
+    onSecondaryContainer = JarvisLightPalette.textPrimary,
+    tertiary = JarvisLightPalette.mutedInk,
+    onTertiary = JarvisLightPalette.onAccent,
+    background = JarvisLightPalette.background,
+    onBackground = JarvisLightPalette.textPrimary,
+    surface = JarvisLightPalette.surface,
+    onSurface = JarvisLightPalette.textPrimary,
+    surfaceVariant = JarvisLightPalette.surfaceElevated,
+    onSurfaceVariant = JarvisLightPalette.textMuted,
+    outline = JarvisLightPalette.border,
+    error = JarvisLightPalette.alertRed,
+    onError = Color.White
 )
 
 @Composable
 fun JarvisTheme(
-    darkTheme: Boolean = true,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    content: @Composable () -> Unit
+) {
+    val darkTheme = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+    JarvisTheme(darkTheme = darkTheme, content = content)
+}
+
+@Composable
+fun JarvisTheme(
+    darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(LocalContext.current)
-            else dynamicLightColorScheme(LocalContext.current)
+    val palette = if (darkTheme) JarvisDarkPalette else JarvisLightPalette
+    val colorScheme = if (darkTheme) JarvisDarkColorScheme else JarvisLightColorScheme
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
         }
-        darkTheme -> JarvisDarkColorScheme
-        else -> JarvisLightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalJarvisPalette provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

@@ -3,7 +3,6 @@ package com.example.voice
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -16,20 +15,22 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
-import com.example.ai.FishAudioClient
+import com.example.ai.ByokMultiAiClient
+import com.example.crypto.JarvisSecurePrefs
+import com.example.crypto.TtsProviderOption
 import com.example.permissions.PermissionHelper
 import com.example.settings.AppLanguage
 import com.example.settings.JarvisSettings
 import com.example.settings.JarvisSettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.File
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
@@ -57,7 +58,7 @@ data class VoiceDiagnosticReport(
 /**
  * Handles Speech-to-Text via Android [SpeechRecognizer] (with Android 12+ on-device fallback),
  * continuous Wake-Word detection, Live Voice Chat loop, live RMS audio metering,
- * and crystal-clear Text-to-Speech synthesis.
+ * instant Barge-in interrupt, and crystal-clear Android TTS + optional Fish Audio/ElevenLabs BYOK TTS.
  */
 class JarvisVoiceEngine(
     context: Context,
@@ -67,22 +68,16 @@ class JarvisVoiceEngine(
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val voiceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val securePrefs = JarvisSecurePrefs(appContext)
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
+    private var activeMediaPlayer: android.media.MediaPlayer? = null
     private var ttsReady = false
     private var currentSettings = JarvisSettings()
     private var liveSessionActive = false
     private var wakeModeActive = false
-
-    // Fish Audio playback. The generation counter prevents a cancelled or
-    // replaced request from speaking after Sir has interrupted Jarvis.
-    private val fishJob = SupervisorJob()
-    private val fishScope = CoroutineScope(fishJob + Dispatchers.Main)
-    private var fishSynthesisJob: Job? = null
-    private var fishPlayer: MediaPlayer? = null
-    private var fishAudioFile: File? = null
-    private var fishGeneration = 0
 
     private val _phase = MutableStateFlow(VoicePhase.IDLE)
     val phase: StateFlow<VoicePhase> = _phase.asStateFlow()
@@ -94,24 +89,30 @@ class JarvisVoiceEngine(
     val voiceRmsLevel: StateFlow<Float> = _voiceRmsLevel.asStateFlow()
 
     init {
-        textToSpeech = TextToSpeech(appContext) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-            if (ttsReady) {
-                applyClearestVoiceForLocale(resolveTtsLocale("", currentSettings.language))
-                textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        _phase.value = VoicePhase.SPEAKING
-                    }
+        voiceScope.launch {
+            withContext(Dispatchers.Main) {
+                textToSpeech = TextToSpeech(appContext) { status ->
+                    ttsReady = (status == TextToSpeech.SUCCESS)
+                    if (ttsReady) {
+                        textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                _phase.value = VoicePhase.SPEAKING
+                            }
 
-                    override fun onDone(utteranceId: String?) {
-                        mainHandler.post { handleSpeechCompleted() }
-                    }
+                            override fun onDone(utteranceId: String?) {
+                                mainHandler.post { handleSpeechCompleted() }
+                            }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        mainHandler.post { handleSpeechCompleted() }
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                mainHandler.post { handleSpeechCompleted() }
+                            }
+                        })
+                        voiceScope.launch {
+                            applyClearestVoiceForLocale(resolveTtsLocale("", currentSettings.language))
+                        }
                     }
-                })
+                }
             }
         }
     }
@@ -173,90 +174,9 @@ class JarvisVoiceEngine(
         }
     }
 
-    /** Stops only the wake-word listener; an active live conversation keeps going. */
-    fun stopWakeWordListener() {
-        wakeModeActive = false
-        if (!liveSessionActive) {
-            mainHandler.post {
-                runCatching { speechRecognizer?.cancel() }
-                _phase.value = VoicePhase.IDLE
-            }
-        }
-    }
-
-    /** Ends a live voice session (and any speech), returning to wake listening if enabled. */
-    fun stopLiveVoiceSession() {
-        liveSessionActive = false
-        _partialText.value = ""
-        _voiceRmsLevel.value = 0f
-        mainHandler.post {
-            runCatching { speechRecognizer?.cancel() }
-            stopSpeakingOnly()
-            if (wakeModeActive && currentSettings.wakeWordEnabled) {
-                beginRecognition(isWakePass = true)
-            } else {
-                _phase.value = VoicePhase.IDLE
-            }
-        }
-    }
-
-    fun isLiveVoiceActive(): Boolean = liveSessionActive
-
     fun interruptAndListen() {
         stopSpeakingOnly()
         startLiveVoiceChat()
-    }
-
-    // ---- Barge-in + clap-to-wake (M1, M57) ----
-    private var bargeInMonitor: JarvisBargeInMonitor? = null
-    private var bargeInFired = false
-    private var bargeInLoudWindows = 0
-
-    /** Listen for the user talking over Jarvis (barge-in). Fires once, then stops. */
-    fun startBargeInMonitoring() {
-        if (bargeInMonitor?.isRunning() == true) return
-        bargeInFired = false
-        bargeInLoudWindows = 0
-        val monitor = JarvisBargeInMonitor(appContext)
-        bargeInMonitor = monitor
-        runCatching {
-            monitor.start(
-                onVoiceEnergy = { energy ->
-                    if (bargeInFired) return@start
-                    // TTS itself leaks a little energy; require 3 loud
-                    // windows in a row before treating it as the user.
-                    if (energy > 0.25f) {
-                        bargeInLoudWindows += 1
-                        if (bargeInLoudWindows >= 3) {
-                            bargeInFired = true
-                            mainHandler.post { interruptAndListen() }
-                        }
-                    } else {
-                        bargeInLoudWindows = 0
-                    }
-                },
-                onClap = {}
-            )
-        }
-    }
-
-    /** Listen for two sharp claps (clap-to-wake). */
-    fun startClapListening(onClap: () -> Unit) {
-        if (bargeInMonitor?.isRunning() == true) return
-        val monitor = JarvisBargeInMonitor(appContext)
-        bargeInMonitor = monitor
-        runCatching {
-            monitor.start(
-                onVoiceEnergy = {},
-                onClap = { mainHandler.post { onClap() } }
-            )
-        }
-    }
-
-    fun stopBargeInMonitoring() {
-        runCatching { bargeInMonitor?.stop() }
-        bargeInMonitor = null
-        bargeInLoudWindows = 0
     }
 
     /**
@@ -298,7 +218,7 @@ class JarvisVoiceEngine(
             appendLine("• Wake Word: \"${settings.wakeWord}\" | Rate: ${String.format(Locale.US, "%.2fx", settings.speechRate)}")
         }.trim()
 
-        if (speakVerification && ttsReady) {
+        if (speakVerification && settings.voiceReplyEnabled && ttsReady) {
             val testPhrase = when (settings.language) {
                 AppLanguage.BENGALI -> "এজেন্ট এবং ভয়েস অ্যাক্সেস অফলাইন ইঞ্জিন পরীক্ষা সম্পন্ন হয়েছে, স্যার। বাংলা ও ইংরেজি কমান্ড প্রস্তুত।"
                 AppLanguage.HINDI -> "एजेंट और लाइव वॉइस जांच पूरी हो गई है, सर। मेरी आवाज़ और भाषा बिल्कुल स्पष्ट है।"
@@ -324,107 +244,53 @@ class JarvisVoiceEngine(
 
     fun speak(text: String, settings: JarvisSettings) {
         currentSettings = settings
-        val cleanText = formatForClearSpeech(text)
+        if (!settings.voiceReplyEnabled) {
+            handleSpeechCompleted()
+            return
+        }
+        val cleanText = formatForClearSpeech(text).take(750)
         if (cleanText.isEmpty()) {
             handleSpeechCompleted()
             return
         }
 
-        // Fish Audio is the selected Jarvis voice when Sir has saved his
-        // own key. Any network/API/playback failure falls back to the
-        // phone voice, so a Fish Audio problem never silences Jarvis.
-        if (settings.fishAudioApiKey.isNotBlank() &&
-            !settings.offlineIsolationMode && isNetworkOnline()
-        ) {
-            speakWithFishAudio(cleanText, settings)
+        val ttsProvider = securePrefs.getActiveTtsProvider()
+        val hasByokTtsKey = ttsProvider != TtsProviderOption.ANDROID_NATIVE &&
+            securePrefs.getTtsByokKey(ttsProvider).isNotBlank() &&
+            !settings.offlineIsolationMode &&
+            isNetworkOnline()
+
+        if (hasByokTtsKey) {
+            stopSpeakingOnly()
+            _phase.value = VoicePhase.SPEAKING
+            voiceScope.launch {
+                val synthesized = ByokMultiAiClient.synthesizeExternalTtsFile(appContext, ttsProvider, cleanText)
+                withContext(Dispatchers.Main) {
+                    val file = synthesized.getOrNull()
+                    if (file != null) {
+                        activeMediaPlayer = ByokMultiAiClient.playAudioFile(file) {
+                            mainHandler.post { handleSpeechCompleted() }
+                        }
+                    } else {
+                        speakWithNativeTts(cleanText, settings)
+                    }
+                }
+            }
             return
         }
-        speakWithAndroidTts(cleanText, settings)
+
+        speakWithNativeTts(cleanText, settings)
     }
 
-    private fun speakWithFishAudio(cleanText: String, settings: JarvisSettings) {
-        stopFishPlayback()
-        runCatching { textToSpeech?.stop() }
-        val generation = ++fishGeneration
-        _phase.value = VoicePhase.SPEAKING
-        if (settings.bargeInEnabled) startBargeInMonitoring()
-
-        val locale = resolveTtsLocale(cleanText, settings.language)
-        val languageTag = when (locale.language) {
-            "en" -> "en"
-            "hi" -> "hi"
-            else -> null
-        }
-        fishSynthesisJob = fishScope.launch {
-            val bytes = runCatching {
-                FishAudioClient().synthesize(
-                    text = cleanText,
-                    apiKey = settings.fishAudioApiKey,
-                    voiceId = settings.fishAudioVoiceId,
-                    model = settings.fishAudioModel,
-                    languageTag = languageTag,
-                    speechRate = settings.speechRate
-                )
-            }.getOrNull()
-            if (generation != fishGeneration) return@launch
-            if (bytes == null || !playFishAudio(bytes, cleanText, settings, generation)) {
-                speakWithAndroidTts(cleanText, settings)
-            }
-        }
+    fun speakSystemCue(phrase: String) {
+        if (!ttsReady) return
+        val cleanText = formatForClearSpeech(phrase).take(260)
+        if (cleanText.isEmpty()) return
+        speakWithNativeTts(cleanText, currentSettings.copy(voiceReplyEnabled = true))
     }
 
-    private fun playFishAudio(
-        bytes: ByteArray,
-        cleanText: String,
-        settings: JarvisSettings,
-        generation: Int
-    ): Boolean {
-        return runCatching {
-            val file = File(appContext.cacheDir, "jarvis-fish-voice.mp3")
-            file.writeBytes(bytes)
-            fishAudioFile = file
-            val player = MediaPlayer()
-            fishPlayer = player
-            player.setDataSource(file.absolutePath)
-            player.setOnPreparedListener {
-                if (generation == fishGeneration) {
-                    runCatching { it.start() }
-                }
-            }
-            player.setOnCompletionListener {
-                if (generation == fishGeneration) {
-                    stopFishPlayback()
-                    handleSpeechCompleted()
-                }
-            }
-            player.setOnErrorListener { _, _, _ ->
-                if (generation == fishGeneration) {
-                    stopFishPlayback()
-                    speakWithAndroidTts(cleanText, settings)
-                }
-                true
-            }
-            player.prepareAsync()
-            true
-        }.getOrElse {
-            stopFishPlayback()
-            false
-        }
-    }
-
-    private fun stopFishPlayback() {
-        fishSynthesisJob?.cancel()
-        fishSynthesisJob = null
-        runCatching { fishPlayer?.stop() }
-        runCatching { fishPlayer?.release() }
-        fishPlayer = null
-        runCatching { fishAudioFile?.delete() }
-        fishAudioFile = null
-    }
-
-    private fun speakWithAndroidTts(cleanText: String, settings: JarvisSettings) {
+    private fun speakWithNativeTts(cleanText: String, settings: JarvisSettings) {
         if (!ttsReady) {
-            onVoiceError("Voice is not ready yet — please try again in a moment.")
             handleSpeechCompleted()
             return
         }
@@ -435,16 +301,15 @@ class JarvisVoiceEngine(
         textToSpeech?.setPitch(settings.speechPitch.coerceIn(0.75f, 1.35f))
         _phase.value = VoicePhase.SPEAKING
         textToSpeech?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, UUID.randomUUID().toString())
-        // M1 — barge-in: while Jarvis speaks, listen for the user talking
-        // over it. Off by default; the toggle lives in Jarvis Lab → Voice.
-        if (settings.bargeInEnabled) startBargeInMonitoring()
     }
 
     fun stopSpeakingOnly() {
-        fishGeneration++
-        stopFishPlayback()
-        stopBargeInMonitoring()
         runCatching { textToSpeech?.stop() }
+        runCatching {
+            activeMediaPlayer?.stop()
+            activeMediaPlayer?.release()
+        }
+        activeMediaPlayer = null
         if (_phase.value == VoicePhase.SPEAKING) {
             _phase.value = VoicePhase.IDLE
         }
@@ -456,19 +321,14 @@ class JarvisVoiceEngine(
             tts.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE -> locale
             locale.language == "bn" && tts.isLanguageAvailable(Locale("bn", "IN")) >= TextToSpeech.LANG_AVAILABLE ->
                 Locale("bn", "IN")
-            // Never fall back to an English voice for Bengali/Hindi text.
-            else -> locale
+            else -> Locale.US
         }
         tts.language = resolvedLocale
-        val sameLanguage = tts.voices?.filter { it.locale.language == resolvedLocale.language }
         val bestVoice = runCatching {
-            if (isNetworkOnline()) {
-                // Online: prefer the best natural (network) voice, not offline-only.
-                sameLanguage?.maxByOrNull { it.quality } ?: sameLanguage?.firstOrNull()
-            } else {
-                sameLanguage?.filter { !it.isNetworkConnectionRequired }?.maxByOrNull { it.quality }
-                    ?: sameLanguage?.firstOrNull()
-            }
+            tts.voices
+                ?.filter { it.locale.language == resolvedLocale.language && !it.isNetworkConnectionRequired }
+                ?.maxByOrNull { it.quality }
+                ?: tts.voices?.firstOrNull { it.locale.language == resolvedLocale.language }
         }.getOrNull()
 
         if (bestVoice != null) {
@@ -479,7 +339,6 @@ class JarvisVoiceEngine(
     }
 
     private fun handleSpeechCompleted() {
-        stopBargeInMonitoring()
         _phase.value = VoicePhase.IDLE
         if (liveSessionActive && currentSettings.liveVoiceChatEnabled) {
             mainHandler.postDelayed({
@@ -546,34 +405,17 @@ class JarvisVoiceEngine(
                 override fun onError(error: Int) {
                     _partialText.value = ""
                     _voiceRmsLevel.value = 0f
-                    if (error == SpeechRecognizer.ERROR_CLIENT) {
-                        // Cancelled by us (e.g. stop) — stay quiet and idle.
-                        _phase.value = VoicePhase.IDLE
-                        return
-                    }
-                    val backoffMs = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 150L
-                        else -> 1500L
-                    }
-                    if (isWakePass) {
-                        if (wakeModeActive && currentSettings.wakeWordEnabled &&
-                            error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                    if (isWakePass && wakeModeActive && currentSettings.wakeWordEnabled) {
+                        if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                         ) {
-                            // Wake loop restarts on every recoverable error (network,
-                            // server, busy, audio, no-match, timeout) instead of dying.
                             mainHandler.postDelayed({
                                 if (wakeModeActive) beginRecognition(isWakePass = true)
-                            }, backoffMs)
-                        } else {
-                            _phase.value = VoicePhase.IDLE
-                            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                                onVoiceError(mapRecognitionError(error))
-                            }
+                            }, 120L)
+                            return
                         }
-                        return
                     }
-                    // Command mode (live voice session).
-                    if (error == SpeechRecognizer.ERROR_NO_MATCH) {
+                    if (!isWakePass && liveSessionActive && error == SpeechRecognizer.ERROR_NO_MATCH) {
                         liveSessionActive = false
                         _phase.value = VoicePhase.IDLE
                         onVoiceError(mapRecognitionError(error))
@@ -582,19 +424,11 @@ class JarvisVoiceEngine(
                         }
                         return
                     }
-                    if (liveSessionActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        // Recoverable error mid-conversation: keep the session alive
-                        // and listen again instead of leaving it stuck.
-                        Log.w(TAG, "SpeechRecognizer error code: $error — restarting live listening")
-                        mainHandler.postDelayed({
-                            if (liveSessionActive) beginRecognition(isWakePass = false)
-                        }, backoffMs)
-                        return
-                    }
-                    liveSessionActive = false
                     _phase.value = VoicePhase.IDLE
-                    Log.w(TAG, "SpeechRecognizer error code: $error")
-                    onVoiceError(mapRecognitionError(error))
+                    if (error != SpeechRecognizer.ERROR_CLIENT) {
+                        Log.w(TAG, "SpeechRecognizer error code: $error")
+                        onVoiceError(mapRecognitionError(error))
+                    }
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -621,30 +455,12 @@ class JarvisVoiceEngine(
                             if (inlineCommand != null) {
                                 // One-breath "Hey Jarvis <command>" — execute immediately without asking again
                                 liveSessionActive = currentSettings.liveVoiceChatEnabled
-                                // P1-21: clean the dictation (punctuation, fillers) before it reaches chat.
-                                onTranscriptReady(cleanupDictation(inlineCommand))
+                                onTranscriptReady(inlineCommand)
                             } else {
-                                val address = currentSettings.addressName.ifBlank { "Sir" }
-                                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
                                 val greeting = when (currentSettings.language) {
-                                    AppLanguage.BENGALI -> when (hour) {
-                                        in 5..11 -> "শুভ সকাল, $address। বলুন আমি শুনছি।"
-                                        in 12..16 -> "শুভ দুপুর, $address। বলুন আমি শুনছি।"
-                                        in 17..20 -> "শুভ সন্ধ্যা, $address। বলুন আমি শুনছি।"
-                                        else -> "হ্যাঁ $address, বলুন আমি শুনছি। অনেক রাত হয়েছে, শরীরের যত্ন নেবেন।"
-                                    }
-                                    AppLanguage.HINDI -> when (hour) {
-                                        in 5..11 -> "शुभ प्रभात, $address। बताइए मैं सुन रहा हूँ।"
-                                        in 12..16 -> "शुभ दोपहर, $address। बताइए मैं सुन रहा हूँ।"
-                                        in 17..20 -> "शुभ संध्या, $address। बताइए मैं सुन रहा हूँ।"
-                                        else -> "जी $address, बताइए मैं सुन रहा हूँ। देर रात हो गई है, अपना ख्याल रखिएगा।"
-                                    }
-                                    else -> when (hour) {
-                                        in 5..11 -> "Good morning, $address. I am listening."
-                                        in 12..16 -> "Good afternoon, $address. I am listening."
-                                        in 17..20 -> "Good evening, $address. I am listening."
-                                        else -> "Yes $address, I am listening. It is late — do take care of your rest."
-                                    }
+                                    AppLanguage.BENGALI -> "হ্যাঁ স্যার, বলুন আমি শুনছি।"
+                                    AppLanguage.HINDI -> "जी सर, बताइए मैं सुन रहा हूँ।"
+                                    else -> "Yes Sir, I am listening."
                                 }
                                 liveSessionActive = true
                                 speak(greeting, currentSettings)
@@ -665,7 +481,7 @@ class JarvisVoiceEngine(
                             }
                             return
                         }
-                        onTranscriptReady(cleanupDictation(text))
+                        onTranscriptReady(text)
                     }
                 }
 
@@ -690,14 +506,13 @@ class JarvisVoiceEngine(
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, currentSettings.language.bcp47Tag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 950L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
         }
         runCatching { speechRecognizer?.startListening(intent) }
             .onFailure {
                 _phase.value = VoicePhase.IDLE
-                // B25: never surface a raw technical message to the user.
-                onVoiceError("Voice listening could not start — please try again, Sir.")
+                onVoiceError("Unable to start SpeechRecognizer: ${it.localizedMessage ?: "unknown error"}")
             }
     }
 
@@ -709,9 +524,6 @@ class JarvisVoiceEngine(
             AppLanguage.AUTO -> when {
                 Regex("[\\u0980-\\u09FF]").containsMatchIn(text) -> Locale("bn", "BD")
                 Regex("[\\u0900-\\u097F]").containsMatchIn(text) -> Locale("hi", "IN")
-                // B22: Banglish — Bengali written in Latin letters — is read
-                // with a Bengali voice, not an English one.
-                isBanglish(text) -> Locale("bn", "BD")
                 else -> Locale.US
             }
         }
@@ -720,14 +532,17 @@ class JarvisVoiceEngine(
     fun release() {
         wakeModeActive = false
         liveSessionActive = false
-        fishGeneration++
-        stopFishPlayback()
-        fishJob.cancel()
         _voiceRmsLevel.value = 0f
+        voiceScope.cancel()
         mainHandler.post {
             runCatching { speechRecognizer?.destroy() }
             speechRecognizer = null
         }
+        runCatching {
+            activeMediaPlayer?.stop()
+            activeMediaPlayer?.release()
+        }
+        activeMediaPlayer = null
         runCatching {
             textToSpeech?.stop()
             textToSpeech?.shutdown()
@@ -737,111 +552,6 @@ class JarvisVoiceEngine(
 
     companion object {
         private const val TAG = "JarvisVoiceEngine"
-
-        /**
-         * B22 — common Bengali words written in Latin letters (Banglish).
-         * Unicode-range checks alone miss these entirely, so AUTO language
-         * detection also matches this list: two or more Banglish words (or
-         * one long distinctive one) means Bengali, read with a Bengali voice.
-         */
-        private val BANGLISH_WORDS = setOf(
-            "ami", "tumi", "apni", "tui", "se", "tara", "amra", "tomra",
-            "kemon", "kemne", "kemonacho", "kemonachho", "bhalo", "bhalobasha",
-            "bhaloacho", "kharap", "ki", "keno", "kothay", "kobe", "kivabe",
-            "amar", "tomar", "aponar", "amader", "tomader", "tar", "tader",
-            "koro", "korbo", "korcho", "korben", "korte", "korechi", "korlam",
-            "dao", "dibo", "debo", "daw", "nibo", "nebo", "chai", "chay",
-            "bolo", "bolbo", "bolchi", "bolben", "shuno", "shuncho", "shunlam",
-            "khabar", "kheyechi", "khabe", "khacchi", "ajke", "kalke", "porshu",
-            "aj", "kal", "ekhon", "tokhon", "kokhon", "ekhane", "okhane",
-            "dhonnobad", "shukriya", "onugroho", "dukkhito", "maaf",
-            "naam", "basha", "bari", "phone", "gaan", "gan", "chalao", "bajao",
-            "khulo", "bondho", "dekhao", "pathao", "likho", "poro", "shikho",
-            "cholo", "asho", "jao", "thako", "boso", "utho", "ghumao", "uthlam",
-            "onek", "ektu", "khub", "beshi", "kom", "shob", "kichu", "kono",
-            "ar", "na", "ha", "hyan", "thik", "ache", "nei", "hobe", "hocche",
-            "lagbe", "parbo", "parbe", "parina", "janina", "bujhi", "bujhlam",
-            "sokal", "dupur", "bikal", "sondha", "raat", "din", "mash", "bochor",
-            "shomoy", "kaj", "kotha", "golpo", "khobor", "abohawa", "brishti",
-            "roddur", "thanda", "gorom", "bhat", "mach", "mangsho", "dim", "cha",
-            "pani", "taka", "daam", "kinbo", "bazar", "rasta", "ghurte", "khelte"
-        )
-
-        /** Distinctive long Banglish words that alone are enough to detect Banglish. */
-        private val BANGLISH_STRONG_WORDS = setOf(
-            "dhonnobad", "bhalobasha", "kemonacho", "kemonachho", "bhaloacho",
-            "dukkhito", "onugroho", "shukriya", "kemon", "bhalo", "khabar"
-        )
-
-        /**
-         * B22: true when Latin-script text is Bengali written phonetically.
-         * Two or more listed words, or one long distinctive word, count as
-         * Banglish; a single short word (e.g. "ki", "ami") on its own does
-         * not, so English names and short English replies stay English.
-         */
-        fun isBanglish(text: String): Boolean {
-            val tokens = text.lowercase(Locale.US)
-                .split(Regex("[^a-z]+"))
-                .filter { it.isNotBlank() }
-            if (tokens.isEmpty()) return false
-            val hits = tokens.filter { it in BANGLISH_WORDS }
-            if (hits.size >= 2) return true
-            if (hits.size == 1) {
-                val word = hits.first()
-                if (word in BANGLISH_STRONG_WORDS && word.length >= 5) return true
-                // One Banglish word + a Bengali-flavoured ending ("-ta", "-te",
-                // "-chi", "-bo", "-lam") on a neighbouring token also counts.
-                if (tokens.any { it.endsWith("chi") || it.endsWith("lam") || it.endsWith("bo") }) return true
-            }
-            return false
-        }
-
-        /**
-         * P1-21 — dictation cleanup (Aqua Voice / Superwhisper style).
-         * Runs on the final transcript BEFORE it reaches `onTranscriptReady`:
-         * drops filler words (um, uh, "mane", "iye"), fixes spacing around
-         * punctuation, collapses repeats/whitespace, capitalises sentence
-         * starts, and ends with a full stop when the sentence has none.
-         * Bengali/Hindi script is left untouched apart from spacing/fillers.
-         */
-        fun cleanupDictation(raw: String): String {
-            var text = raw.trim()
-            if (text.isEmpty()) return text
-            val fillers = Regex(
-                "\\b(um+|uh+|erm+|hmm+|ah+|oh+|mane|mane hocche|iye|asha|arra)\\b",
-                RegexOption.IGNORE_CASE
-            )
-            text = fillers.replace(text, " ")
-            // Collapse a word repeated 3+ times in a row ("the the the" -> "the").
-            text = Regex("\\b(\\w+)(\\s+\\1\\b){2,}", RegexOption.IGNORE_CASE)
-                .replace(text) { it.groupValues[1] }
-            text = text.replace(Regex("\\s+([,.!?।])"), "$1")
-                .replace(Regex("([,.!?।])([^\\s])"), "$1 $2")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (text.isEmpty()) return text
-            // Capitalise the first letter of each Latin-script sentence.
-            val sb = StringBuilder(text)
-            var sentenceStart = true
-            for (i in sb.indices) {
-                val c = sb[i]
-                if (sentenceStart && c.isLetter() && c.code < 128) {
-                    sb.setCharAt(i, c.uppercaseChar())
-                    sentenceStart = false
-                } else if (c == '.' || c == '!' || c == '?' || c == '।') {
-                    sentenceStart = true
-                } else if (!c.isWhitespace()) {
-                    sentenceStart = false
-                }
-            }
-            text = sb.toString()
-            val last = text.last()
-            if (last !in setOf('.', '!', '?', '।', ':', ';', ',', '—', '-')) {
-                text += "."
-            }
-            return text
-        }
-
 
         fun normalizeRmsDb(rmsdB: Float): Float {
             return ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
@@ -866,11 +576,8 @@ class JarvisVoiceEngine(
          */
         fun formatForClearSpeech(raw: String): String {
             return raw
-                .replace(Regex("```[\\s\\S]*?```"), " code ")
-                .replace(Regex("\\[([^\\]]+)\\]\\([^\\)]+\\)"), "$1")
-                .replace(Regex("https?://\\S+"), " link ")
-                .replace(Regex("www\\.\\S+"), " link ")
-                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("https?://www\\."), "")
+                .replace(Regex("https?://"), "")
                 .replace("°C", " degrees Celsius")
                 .replace("Mbps", " megabits per second")
                 .replace("RPM", " R P M")

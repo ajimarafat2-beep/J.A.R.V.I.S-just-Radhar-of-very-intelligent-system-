@@ -1,13 +1,13 @@
 package com.example.ui
 
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,541 +16,1190 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.agent.JarvisAntiTheft
-import com.example.agent.JarvisPluginManager
-import com.example.agent.JarvisScamPatterns
-import com.example.agent.JarvisToolRegistry
-import com.example.license.LicenseManager
-import com.example.license.LicenseTier
-import com.example.license.LicenseUser
-import com.example.queue.OfflineTaskEntity
-import com.example.queue.TaskStatus
-import com.example.settings.JarvisSettings
-import org.json.JSONArray
+import com.example.agent.JarvisAgentUiState
+import com.example.license.JarvisLicenseManager
+import com.example.license.JarvisLicenseTier
+import com.example.ui.theme.JarvisAdminDeepNavy
+import com.example.ui.theme.JarvisAdminSurface
 import com.example.ui.theme.JarvisAlertRed
 import com.example.ui.theme.JarvisBorder
+import com.example.ui.theme.JarvisBrightCyan
+import com.example.ui.theme.JarvisCrimsonAlarm
 import com.example.ui.theme.JarvisCyan
+import com.example.ui.theme.JarvisCyanDim
 import com.example.ui.theme.JarvisEmerald
 import com.example.ui.theme.JarvisGold
+import com.example.ui.theme.JarvisLiquidGold
 import com.example.ui.theme.JarvisNavy
-import com.example.ui.theme.JarvisSurface
 import com.example.ui.theme.JarvisSurfaceElevated
 import com.example.ui.theme.JarvisTextMuted
 import com.example.ui.theme.JarvisTextPrimary
+import java.util.Calendar
+import java.util.UUID
 
-/**
- * Admin Dashboard (2026-11-30 spec + 5 reference images, combined).
- * Unlocked ONLY by the admin key. Jarvis dark theme (#00E5FF on #04101F).
- *
- * Sections: Dashboard, User & Licenses, Task Management, Security,
- * Skills & Core, Activity Logs, Settings. On a phone the sidebar becomes
- * a horizontal section selector; the content is the same.
- *
- * Honest data only: stats and users come from LicenseManager; the admin
- * key itself is NEVER shown (only Arafat holds it); user keys are shown
- * when tapped (spec section 11).
- */
+private data class IssuedKeyRecord(
+    val plainKey: String,
+    val tier: JarvisLicenseTier,
+    val label: String
+)
+
 @Composable
 fun JarvisAdminDashboardScreen(
-    licenseManager: LicenseManager,
-    settings: JarvisSettings,
-    tasks: List<OfflineTaskEntity>,
-    onClose: () -> Unit,
+    uiState: JarvisAgentUiState,
+    onUpdateUserTier: (userId: String, tier: JarvisLicenseTier) -> Unit,
+    onIssueUserKey: (userId: String, displayName: String, email: String, tier: JarvisLicenseTier) -> String,
+    onToggleSkill: (skillKey: String, enabled: Boolean) -> Unit,
+    onClearGuardLogs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    var section by remember { mutableStateOf(AdminSection.DASHBOARD) }
-    var users by remember { mutableStateOf(licenseManager.listUsers()) }
-    var selectedUserId by remember { mutableStateOf<String?>(null) }
-    var lastIssuedKey by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var newMemberName by rememberSaveable { mutableStateOf("") }
+    var newMemberEmail by rememberSaveable { mutableStateOf("") }
+    var memberSearchQuery by rememberSaveable { mutableStateOf("") }
+    var newMemberTier by rememberSaveable { mutableStateOf(JarvisLicenseTier.PREMIUM) }
+    var lastIssuedPlainKey by remember { mutableStateOf(uiState.licenseState.newlyIssuedPlainKey) }
+    var lastIssuedTier by remember { mutableStateOf(uiState.licenseState.newlyIssuedTier ?: uiState.licenseState.tier) }
+    var copiedMessage by remember { mutableStateOf<String?>(null) }
+    val sessionIssuedKeys = remember { mutableStateListOf<IssuedKeyRecord>() }
 
-    fun refreshUsers() {
-        users = licenseManager.listUsers()
+    val ownerEmail = uiState.licenseState.linkedEmail.ifBlank {
+        uiState.signedInEmail ?: JarvisLicenseManager.PRIMARY_OWNER_EMAIL
     }
+    val adminGreeting = remember {
+        when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Good morning, Admin"
+            in 12..16 -> "Good afternoon, Admin"
+            in 17..20 -> "Good evening, Admin"
+            else -> "Command Center, Admin"
+        }
+    }
+
+    val issueQuickKey: (JarvisLicenseTier, String, String, String) -> Unit = { tier, id, name, email ->
+        val plain = onIssueUserKey(id, name, email, tier)
+        lastIssuedPlainKey = plain
+        lastIssuedTier = tier
+        copiedMessage = null
+        sessionIssuedKeys.removeAll { it.plainKey == plain }
+        sessionIssuedKeys.add(0, IssuedKeyRecord(plainKey = plain, tier = tier, label = name))
+    }
+
+    val tabs = remember {
+        listOf(
+            GlassyNavTabItem("Overview", Icons.Filled.Dashboard, "admin_tab_overview"),
+            GlassyNavTabItem("Keys & Users", Icons.Filled.Group, "admin_tab_users"),
+            GlassyNavTabItem("Skills", Icons.Filled.Tune, "admin_tab_skills"),
+            GlassyNavTabItem("Logs", Icons.Filled.Security, "admin_tab_logs")
+        )
+    }
+
+    val adminCount = uiState.licenseState.managedUsers.count { it.tier == JarvisLicenseTier.ADMIN }
+    val premiumCount = uiState.licenseState.managedUsers.count { it.tier == JarvisLicenseTier.PREMIUM }
+    val normalCount = uiState.licenseState.managedUsers.count { it.tier == JarvisLicenseTier.NORMAL }
+    val shieldScore = uiState.shieldState.report.overallScore
+    val guardAlertCount = uiState.guardState.recentAlerts.size
+    val enabledSkillsCount = uiState.licenseState.adminSkillsConfig.values.count { it }
+    val totalSkillsCount = uiState.licenseState.adminSkillsConfig.size.coerceAtLeast(1)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(JarvisNavy)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .background(JarvisAdminDeepNavy)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "ADMIN CONTROL PANEL",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = JarvisGold,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Welcome to Command, Admin",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = JarvisTextMuted
-                )
-            }
-            OutlinedButton(onClick = onClose) {
-                Text("Close", color = JarvisCyan)
-            }
-        }
+        // Image 4-inspired Analytics Command Header
         Surface(
-            color = JarvisEmerald.copy(alpha = 0.18f),
-            border = BorderStroke(1.dp, JarvisEmerald),
-            shape = RoundedCornerShape(10.dp)
+            color = JarvisAdminSurface,
+            border = BorderStroke(1.dp, JarvisBorder),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "● ADMIN LICENSE ACTIVE",
-                color = JarvisEmerald,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-            )
-        }
-        notice?.let {
-            Text(text = it, color = JarvisGold, style = MaterialTheme.typography.bodyMedium)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AdminSection.entries.forEach { s ->
-                val selected = s == section
-                Surface(
-                    color = if (selected) JarvisCyan else JarvisSurface,
-                    shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.clickable { section = s }
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .background(JarvisCyanDim.copy(alpha = 0.20f), CircleShape)
                 ) {
                     Text(
-                        text = s.label,
-                        color = if (selected) JarvisNavy else JarvisTextPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        text = "JA",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = JarvisCyanDim,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = adminGreeting,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = JarvisTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "J.A.R.V.I.S • $ownerEmail",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = JarvisTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    color = JarvisCyanDim,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "Admin Active",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = JarvisAdminDeepNavy,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                     )
                 }
             }
         }
 
-        when (section) {
-            AdminSection.DASHBOARD -> {
-                val premium = users.count { it.tier == LicenseTier.PREMIUM }
-                AdminStatRow(
-                    stats = listOf(
-                        "Active Users" to "${users.size + 1}",
-                        "Premium" to "$premium",
-                        "Keys Issued" to "${users.size}",
-                        "Admins" to "1"
-                    )
-                )
-                AdminCard(title = "Your profile") {
-                    AdminUserRow(
-                        user = licenseManager.adminRecord(),
-                        keyText = "Admin key is never shown, Sir — only you hold it.",
-                        onTier = {},
-                        onReissue = null,
-                        onDelete = null
-                    )
-                }
-                AdminCard(title = "System health") {
-                    Text("License gate: on", color = JarvisTextPrimary)
-                    Text("Wake word: ${settings.wakeWord} (${if (settings.wakeWordEnabled) "on" else "off"})", color = JarvisTextPrimary)
-                    Text("Address: ${settings.addressName}", color = JarvisTextPrimary)
-                    Text("Morning briefing: ${if (settings.morningBriefingEnabled) "on" else "off"}", color = JarvisTextPrimary)
-                    Text("Barge-in: ${if (settings.bargeInEnabled) "on" else "off"}", color = JarvisTextPrimary)
-                    Text("Tasks running: ${tasks.count { it.status == TaskStatus.RUNNING }}", color = JarvisTextPrimary)
-                }
-            }
-            AdminSection.USERS -> {
-                AdminCard(title = "Users Directory") {
-                    AdminUserRow(
-                        user = licenseManager.adminRecord(),
-                        keyText = "Admin key is never shown, Sir — only you hold it.",
-                        selected = selectedUserId == LicenseManager.ADMIN_USER_ID,
-                        onSelect = { selectedUserId = LicenseManager.ADMIN_USER_ID },
-                        onTier = {},
-                        onReissue = null,
-                        onDelete = null
-                    )
-                    users.forEach { user ->
-                        val selected = selectedUserId == user.id
-                        AdminUserRow(
-                            user = user,
-                            keyText = licenseManager.getUserKey(user.id)
-                                ?.let { "License key: $it" } ?: "Key not stored on this device.",
-                            selected = selected,
-                            onSelect = { selectedUserId = user.id },
-                            onTier = { tier ->
-                                licenseManager.setUserTier(user.id, tier)
-                                JarvisActivityLog.log(context, "Set ${user.name} tier to $tier")
-                                refreshUsers()
-                            },
-                            onReissue = {
-                                val newKey = licenseManager.reissueKey(user.id)
-                                notice = if (newKey != null) {
-                                    JarvisActivityLog.log(context, "Reissued key for ${user.name}")
-                                    "New key for ${user.name}: $newKey — share it once, Sir."
-                                } else "Could not reissue the key."
-                                refreshUsers()
-                            },
-                            onDelete = {
-                                licenseManager.deleteUser(user.id)
-                                JarvisActivityLog.log(context, "Deleted user ${user.name}")
-                                selectedUserId = null
-                                refreshUsers()
-                            }
+        GlassyNavTabBar(
+            items = tabs,
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            accentColor = JarvisCyanDim
+        )
+
+        lastIssuedPlainKey?.let { key ->
+            val keyAccent = tierAccentColor(lastIssuedTier)
+            Surface(
+                color = keyAccent.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, keyAccent),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.Key, contentDescription = null, tint = keyAccent)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${lastIssuedTier.displayName} License Key${copiedMessage?.let { " • $it" } ?: ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = keyAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = key,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontFamily = FontFamily.Monospace,
+                            color = keyAccent,
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
-                    if (users.isEmpty()) {
-                        Text("No users yet — issue the first key below.", color = JarvisTextMuted)
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(key))
+                            copiedMessage = "Copied"
+                        },
+                        modifier = Modifier.size(48.dp).testTag("admin_copy_generated_key_button")
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy key", tint = keyAccent)
                     }
                 }
-                AdminCard(title = "License Key Issuance & Recovery") {
-                    var name by remember { mutableStateOf("") }
-                    var country by remember { mutableStateOf("") }
-                    var email by remember { mutableStateOf("") }
-                    var links by remember { mutableStateOf("") }
-                    var tier by remember { mutableStateOf(LicenseTier.NORMAL) }
-                    AdminField("Name", name) { name = it }
-                    AdminField("Country", country) { country = it }
-                    AdminField("Email", email) { email = it }
-                    AdminField("Link(s)", links) { links = it }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LicenseTier.entries.filter { it != LicenseTier.ADMIN }.forEach { t ->
-                            val selected = tier == t
-                            Surface(
-                                color = if (selected) JarvisGold else JarvisSurfaceElevated,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.clickable { tier = t }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (selectedTab) {
+                0 -> {
+                    // 2-Column Sparkline KPI Cards (Image 4 Metric Cards)
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AdminSparkMetricCard(
+                                title = "Admin Keys",
+                                value = "$adminCount",
+                                deltaLabel = "+Owner",
+                                positive = true,
+                                icon = Icons.Filled.AdminPanelSettings,
+                                accent = JarvisLiquidGold,
+                                sparkPoints = listOf(0.4f, 0.45f, 0.6f, 0.55f, 0.78f, 0.85f, 1.0f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminSparkMetricCard(
+                                title = "Premium Keys",
+                                value = "$premiumCount",
+                                deltaLabel = "+Pro Tier",
+                                positive = true,
+                                icon = Icons.Filled.Star,
+                                accent = JarvisCyanDim,
+                                sparkPoints = listOf(0.3f, 0.5f, 0.45f, 0.7f, 0.75f, 0.9f, 0.96f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AdminSparkMetricCard(
+                                title = "Normal Keys",
+                                value = "$normalCount",
+                                deltaLabel = "Standard",
+                                positive = true,
+                                icon = Icons.Filled.Person,
+                                accent = JarvisEmerald,
+                                sparkPoints = listOf(0.35f, 0.42f, 0.5f, 0.48f, 0.65f, 0.72f, 0.88f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminSparkMetricCard(
+                                title = "Guard Alerts",
+                                value = "$guardAlertCount",
+                                deltaLabel = if (guardAlertCount == 0) "0% Risk" else "+$guardAlertCount Log",
+                                positive = guardAlertCount == 0,
+                                icon = Icons.Filled.NotificationsActive,
+                                accent = if (guardAlertCount > 0) JarvisAlertRed else JarvisEmerald,
+                                sparkPoints = if (guardAlertCount > 0) listOf(0.2f, 0.4f, 0.7f, 0.5f, 0.85f, 0.9f, 0.95f) else listOf(0.8f, 0.6f, 0.45f, 0.35f, 0.25f, 0.2f, 0.15f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AdminSparkMetricCard(
+                                title = "Family Guard",
+                                value = "${uiState.familyIdentities.size}",
+                                deltaLabel = "${uiState.reminders.size} Reminders",
+                                positive = true,
+                                icon = Icons.Filled.Face,
+                                accent = JarvisEmerald,
+                                sparkPoints = listOf(0.25f, 0.45f, 0.6f, 0.58f, 0.76f, 0.84f, 0.92f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            AdminSparkMetricCard(
+                                title = "Memories",
+                                value = "${uiState.memories.size}",
+                                deltaLabel = "$enabledSkillsCount/$totalSkillsCount Skills",
+                                positive = true,
+                                icon = Icons.Filled.Layers,
+                                accent = JarvisBrightCyan,
+                                sparkPoints = listOf(0.3f, 0.38f, 0.52f, 0.68f, 0.74f, 0.88f, 0.98f),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    // Image 4 Stacked Bar Chart Card: License & Security Activity Pulse
+                    item {
+                        AdminActivityBarChartCard(
+                            adminCount = adminCount,
+                            premiumCount = premiumCount,
+                            normalCount = normalCount,
+                            memoriesCount = uiState.memories.size,
+                            shieldScore = shieldScore
+                        )
+                    }
+
+                    // 3 License Key Types — Instant Generator (Preserved)
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = JarvisAdminSurface),
+                            border = BorderStroke(1.dp, JarvisLiquidGold.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
-                                    text = if (t == LicenseTier.NORMAL) "Normal (Free)" else "Premium (Paid)",
-                                    color = if (selected) JarvisNavy else JarvisTextPrimary,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    text = "3 License Key Types — Instant Generator",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = JarvisLiquidGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                LicenseTierGeneratorRow(
+                                    title = "Admin Key (For Me)",
+                                    prefixHint = "ADM•••",
+                                    description = "Full owner control, user key issuance, skills & logs ($ownerEmail)",
+                                    icon = Icons.Filled.AdminPanelSettings,
+                                    accent = JarvisLiquidGold,
+                                    buttonLabel = "Generate Admin",
+                                    buttonTag = "admin_gen_admin_key_button",
+                                    onClick = {
+                                        issueQuickKey(
+                                            JarvisLicenseTier.ADMIN,
+                                            "owner_arafat",
+                                            uiState.signedInDisplayName ?: "Arafat (Owner Admin)",
+                                            ownerEmail
+                                        )
+                                    }
+                                )
+                                LicenseTierGeneratorRow(
+                                    title = "Premium Key (Pro)",
+                                    prefixHint = "PRM•••",
+                                    description = "AI Studio, Live Voice Barge-In, Family Guard & Smart Reminders",
+                                    icon = Icons.Filled.Star,
+                                    accent = JarvisCyanDim,
+                                    buttonLabel = "Generate Premium",
+                                    buttonTag = "admin_gen_premium_key_button",
+                                    onClick = {
+                                        issueQuickKey(
+                                            JarvisLicenseTier.PREMIUM,
+                                            UUID.randomUUID().toString(),
+                                            "Premium Member #${premiumCount + 1}",
+                                            "premium${premiumCount + 1}@jarvis.local"
+                                        )
+                                    }
+                                )
+                                LicenseTierGeneratorRow(
+                                    title = "Normal Key (Standard)",
+                                    prefixHint = "NRM•••",
+                                    description = "Core J.A.R.V.I.S Chat, Offline Phone Control & Basic Shield",
+                                    icon = Icons.Filled.Person,
+                                    accent = JarvisEmerald,
+                                    buttonLabel = "Generate Normal",
+                                    buttonTag = "admin_gen_normal_key_button",
+                                    onClick = {
+                                        issueQuickKey(
+                                            JarvisLicenseTier.NORMAL,
+                                            UUID.randomUUID().toString(),
+                                            "Normal Member #${normalCount + 1}",
+                                            "normal${normalCount + 1}@jarvis.local"
+                                        )
+                                    }
                                 )
                             }
                         }
                     }
-                    Button(
-                        onClick = {
-                            if (name.isBlank() || country.isBlank()) {
-                                notice = "Name and country are required, Sir."
-                                return@Button
-                            }
-                            val (user, key) = licenseManager.issueKey(name, country, email, links, tier)
-                            lastIssuedKey = user.name to key
-                            JarvisActivityLog.log(context, "Issued ${tier.name} key for ${user.name}")
-                            name = ""; country = ""; email = ""; links = ""
-                            refreshUsers()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = JarvisGold, contentColor = JarvisNavy)
-                    ) {
-                        Text("GENERATE KEY", fontWeight = FontWeight.Bold)
-                    }
-                    lastIssuedKey?.let { (userName, key) ->
-                        Text(
-                            text = "Key for $userName: $key — write it down; it is shown once here.",
-                            color = JarvisGold,
-                            fontWeight = FontWeight.Bold
+
+                    // Image 4 Shield Pulse Arc Gauge + Needs Attention Card
+                    item {
+                        AdminShieldPulseCard(
+                            shieldScore = shieldScore,
+                            linkedPercent = uiState.licenseState.recoveryLinkedPercent,
+                            recoveryStatus = uiState.licenseState.recoveryStatus,
+                            aiProvider = uiState.activeByokAiProvider.displayName,
+                            ttsProvider = uiState.activeByokTtsProvider.displayName
                         )
                     }
-                    Text(
-                        text = "Recovery: a user who forgets a key tells you by email or the Telegram bot — you reissue it here and the bot sends it to them.",
-                        color = JarvisTextMuted,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-            AdminSection.TASKS -> {
-                AdminCard(title = "Task Management") {
-                    if (tasks.isEmpty()) {
-                        Text("No tasks yet.", color = JarvisTextMuted)
-                    }
-                    tasks.take(20).forEach { task ->
-                        Text(
-                            text = "• ${task.prompt.take(80)} — ${task.status} (${task.completedSteps}/${task.totalSteps})",
-                            color = JarvisTextPrimary
+
+                    item {
+                        AdminNeedsAttentionCard(
+                            threatCount = uiState.shieldState.report.highRiskApps.size,
+                            guardAlertCount = guardAlertCount,
+                            disabledSkills = totalSkillsCount - enabledSkillsCount,
+                            onInspectLogs = { selectedTab = 3 },
+                            onInspectSkills = { selectedTab = 2 },
+                            onInspectUsers = { selectedTab = 1 }
                         )
                     }
                 }
-            }
-            AdminSection.SECURITY -> {
-                AdminCard(title = "Security") {
-                    Text("Device lock: ${if (JarvisAntiTheft.deviceSecure(context)) "on" else "off"}", color = JarvisTextPrimary)
-                    Text("SIM: ${JarvisAntiTheft.simStateText(context)}", color = JarvisTextPrimary)
-                    Text("Find Hub installed: ${if (JarvisAntiTheft.findHubInstalled(context)) "yes" else "no"}", color = JarvisTextPrimary)
-                    Text("Write actions: ${if (settings.writeActionsEnabled) "allowed" else "off (safe)"}", color = JarvisTextPrimary)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Scam patterns watched: ${JarvisScamPatterns.patterns.size}", color = JarvisCyan)
-                    JarvisScamPatterns.patterns.forEach { p ->
-                        Text("• ${p.name}", color = JarvisTextMuted)
-                    }
-                }
-            }
-            AdminSection.SKILLS -> {
-                AdminCard(title = "AI Skills Registry") {
-                    val pluginManager = remember { JarvisPluginManager(context) }
-                    var plugins by remember { mutableStateOf(pluginManager.loadPlugins()) }
-                    Text("Built-in skills: ${JarvisToolRegistry.allTools().size} tools registered", color = JarvisTextPrimary)
-                    JarvisToolRegistry.allTools().take(12).forEach { tool ->
-                        Text("• ${tool.name} — ${tool.description.take(60)}", color = JarvisTextMuted)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Plugin skills:", color = JarvisCyan, fontWeight = FontWeight.Bold)
-                    if (plugins.isEmpty()) {
-                        Text("No plugins installed. Add JSON skills from Jarvis Lab → System.", color = JarvisTextMuted)
-                    }
-                    plugins.forEach { plugin ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(plugin.name, color = JarvisTextPrimary, fontWeight = FontWeight.Bold)
-                                Text(plugin.description.take(80), color = JarvisTextMuted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            OutlinedButton(onClick = {
-                                pluginManager.savePlugin(plugin.copy(enabled = !plugin.enabled))
-                                plugins = pluginManager.loadPlugins()
-                            }) {
-                                Text(if (plugin.enabled) "On" else "Off", color = JarvisCyan)
+
+                1 -> {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = JarvisAdminSurface),
+                            border = BorderStroke(1.dp, JarvisCyanDim.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Issue Custom 6-Char License Key", style = MaterialTheme.typography.titleSmall, color = JarvisLiquidGold)
+                                OutlinedTextField(
+                                    value = newMemberName,
+                                    onValueChange = { newMemberName = it },
+                                    label = { Text("Member Name (leave blank for auto)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = newMemberEmail,
+                                    onValueChange = { newMemberEmail = it },
+                                    label = { Text("Google Email (optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    JarvisLicenseTier.entries.forEach { t ->
+                                        val chipAccent = tierAccentColor(t)
+                                        FilterChip(
+                                            selected = newMemberTier == t,
+                                            onClick = { newMemberTier = t },
+                                            label = {
+                                                Text(
+                                                    if (t == JarvisLicenseTier.ADMIN) "Admin (Me)" else t.displayName
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = chipAccent.copy(alpha = 0.22f),
+                                                selectedLabelColor = chipAccent
+                                            )
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        val resolvedName = newMemberName.ifBlank {
+                                            if (newMemberTier == JarvisLicenseTier.ADMIN) "Arafat (Owner Admin)" else "${newMemberTier.displayName} Member"
+                                        }
+                                        val resolvedEmail = newMemberEmail.ifBlank {
+                                            if (newMemberTier == JarvisLicenseTier.ADMIN) ownerEmail else ""
+                                        }
+                                        issueQuickKey(
+                                            newMemberTier,
+                                            if (newMemberTier == JarvisLicenseTier.ADMIN && resolvedEmail.equals(ownerEmail, true)) "owner_arafat" else UUID.randomUUID().toString(),
+                                            resolvedName,
+                                            resolvedEmail
+                                        )
+                                        newMemberName = ""
+                                        newMemberEmail = ""
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = JarvisCyanDim, contentColor = JarvisNavy),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_issue_new_key_button")
+                                ) {
+                                    Text("Generate ${newMemberTier.keyPrefix}••• ${newMemberTier.displayName} Key", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
-                }
-            }
-            AdminSection.LOGS -> {
-                AdminCard(title = "Activity Logs") {
-                    val entries = JarvisActivityLog.entries(context)
-                    if (entries.isEmpty()) {
-                        Text("No admin activity yet.", color = JarvisTextMuted)
-                    }
-                    entries.take(30).forEach { entry ->
-                        Text("• $entry", color = JarvisTextPrimary)
-                    }
-                }
-            }
-            AdminSection.SETTINGS -> {
-                AdminCard(title = "Settings") {
-                    Button(
-                        onClick = {
-                            val ok = licenseManager.createBackup()
-                            notice = if (ok) "Backup saved under your license key, Sir." else "No license active — nothing to back up."
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = JarvisCyan, contentColor = JarvisNavy)
-                    ) {
-                        Text("Save license backup now")
-                    }
-                    OutlinedButton(onClick = {
-                        licenseManager.clearLicense()
-                        onClose()
-                    }) {
-                        Text("Sign out of license", color = JarvisAlertRed)
-                    }
-                    Text(
-                        text = "All license keys are 6 characters. The admin key is stored hashed only and is never shown. User keys are kept in this phone's private storage only.",
-                        color = JarvisTextMuted,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-    }
-}
 
-private enum class AdminSection(val label: String) {
-    DASHBOARD("Dashboard"),
-    USERS("User & Licenses"),
-    TASKS("Task Management"),
-    SECURITY("Security"),
-    SKILLS("Skills & Core"),
-    LOGS("Activity Logs"),
-    SETTINGS("Settings")
-}
+                    if (sessionIssuedKeys.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Recently Issued Keys (Tap Copy)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = JarvisLiquidGold
+                            )
+                        }
+                        items(sessionIssuedKeys, key = { it.plainKey }) { issued ->
+                            val accent = tierAccentColor(issued.tier)
+                            Surface(
+                                color = accent.copy(alpha = 0.1f),
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${issued.tier.displayName.uppercase()} • ${issued.label}", style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold)
+                                        Text(issued.plainKey, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace, color = JarvisTextPrimary, fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(
+                                        onClick = { clipboard.setText(AnnotatedString(issued.plainKey)) },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy ${issued.plainKey}", tint = accent)
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-@Composable
-private fun AdminCard(title: String, content: @Composable () -> Unit) {
-    Surface(
-        color = JarvisSurface,
-        border = BorderStroke(1.dp, JarvisBorder),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium, color = JarvisCyan, fontWeight = FontWeight.Bold)
-            content()
-        }
-    }
-}
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Managed Users & Tier Directory (${uiState.licenseState.managedUsers.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = JarvisCyanDim
+                            )
+                            OutlinedTextField(
+                                value = memberSearchQuery,
+                                onValueChange = { memberSearchQuery = it },
+                                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = JarvisTextMuted) },
+                                placeholder = { Text("Search member, email or key hint...") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
 
-@Composable
-private fun AdminStatRow(stats: List<Pair<String, String>>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        stats.forEach { (label, value) ->
-            Surface(
-                color = JarvisSurface,
-                border = BorderStroke(1.dp, JarvisBorder),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Text(text = value, style = MaterialTheme.typography.titleLarge, color = JarvisGold, fontWeight = FontWeight.Bold)
-                    Text(text = label, style = MaterialTheme.typography.labelSmall, color = JarvisTextMuted)
-                }
-            }
-        }
-    }
-}
+                    val filteredMembers = uiState.licenseState.managedUsers.filter { member ->
+                        val q = memberSearchQuery.trim()
+                        q.isEmpty() ||
+                            member.displayName.contains(q, ignoreCase = true) ||
+                            member.email.contains(q, ignoreCase = true) ||
+                            member.keyHint.contains(q, ignoreCase = true) ||
+                            member.tier.displayName.contains(q, ignoreCase = true)
+                    }
 
-@Composable
-private fun AdminUserRow(
-    user: LicenseUser,
-    keyText: String,
-    selected: Boolean = false,
-    onSelect: (() -> Unit)? = null,
-    onTier: (LicenseTier) -> Unit,
-    onReissue: (() -> Unit)?,
-    onDelete: (() -> Unit)?
-) {
-    Surface(
-        color = if (selected) JarvisSurfaceElevated else JarvisSurface,
-        border = BorderStroke(1.dp, if (selected) JarvisCyan else JarvisBorder),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .let { m -> if (onSelect != null) m.clickable { onSelect() } else m }
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(JarvisGold, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = user.name.firstOrNull()?.uppercase() ?: "?",
-                        color = JarvisNavy,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = user.name, color = JarvisTextPrimary, fontWeight = FontWeight.Bold)
-                    Text(text = user.country, color = JarvisTextMuted, style = MaterialTheme.typography.bodySmall)
-                }
-                Surface(
-                    color = when (user.tier) {
-                        LicenseTier.ADMIN -> JarvisGold
-                        LicenseTier.PREMIUM -> JarvisCyan
-                        LicenseTier.NORMAL -> JarvisSurfaceElevated
-                    },
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = when (user.tier) {
-                            LicenseTier.ADMIN -> "Admin (Unlocked)"
-                            LicenseTier.PREMIUM -> "Premium (Paid)"
-                            LicenseTier.NORMAL -> "Normal (Free)"
-                        },
-                        color = if (user.tier == LicenseTier.NORMAL) JarvisTextPrimary else JarvisNavy,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            if (selected) {
-                Text(text = keyText, color = JarvisGold, fontWeight = FontWeight.Bold)
-                if (user.email.isNotBlank()) Text(text = user.email, color = JarvisTextMuted, style = MaterialTheme.typography.bodySmall)
-                if (user.links.isNotBlank()) Text(text = user.links, color = JarvisTextMuted, style = MaterialTheme.typography.bodySmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    onReissue?.let {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            LicenseTier.entries.forEach { t ->
-                                OutlinedButton(onClick = { onTier(t) }) {
-                                    Text(t.name, color = JarvisCyan, style = MaterialTheme.typography.labelSmall)
+                    items(filteredMembers, key = { it.id }) { member ->
+                        val memberAccent = tierAccentColor(member.tier)
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = JarvisAdminSurface),
+                            border = BorderStroke(1.dp, memberAccent.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = memberAccent)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(member.displayName, style = MaterialTheme.typography.titleSmall, color = JarvisTextPrimary)
+                                        Text("${member.email} • Key ${member.keyHint}", style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+                                    }
+                                    Surface(
+                                        color = memberAccent.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, memberAccent.copy(alpha = 0.5f)),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = member.tier.displayName.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = memberAccent,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    JarvisLicenseTier.entries.forEach { tier ->
+                                        FilterChip(
+                                            selected = member.tier == tier,
+                                            onClick = { onUpdateUserTier(member.id, tier) },
+                                            label = { Text(tier.displayName) }
+                                        )
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        issueQuickKey(member.tier, member.id, member.displayName, member.email)
+                                    },
+                                    border = BorderStroke(1.dp, memberAccent),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text("Regenerate ${member.tier.displayName} Key (${member.tier.keyPrefix}•••)", color = memberAccent)
                                 }
                             }
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    onReissue?.let {
-                        OutlinedButton(onClick = it) { Text("REISSUE KEY", color = JarvisCyan) }
-                    }
-                    onDelete?.let {
-                        OutlinedButton(onClick = it) { Text("Delete", color = JarvisAlertRed) }
+
+                2 -> {
+                    val labels = mapOf(
+                        "live_voice_barge_in" to "Live Voice Barge-In & Orb Pulse",
+                        "auto_lang_bn_hi_en" to "Auto-Detect Bangla • Hindi • English",
+                        "family_face_alarm_guard" to "Family Face Identity & Intruder Alarm",
+                        "call_waiting_scam_guard" to "Call & Call-Waiting Scam Guard",
+                        "notif_phishing_shield" to "Notification Phishing Shield",
+                        "vision_product_scanner" to "Product & Health Vision Scanner",
+                        "context_smart_reminders" to "Context-Aware Smart Reminders",
+                        "offline_dual_core" to "Offline Dual-Core NLP Engine"
+                    )
+                    items(uiState.licenseState.adminSkillsConfig.entries.toList(), key = { it.key }) { (key, enabled) ->
+                        Surface(
+                            color = JarvisAdminSurface,
+                            border = BorderStroke(1.dp, JarvisBorder),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = labels[key] ?: key,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = JarvisTextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = enabled,
+                                    onCheckedChange = { onToggleSkill(key, it) },
+                                    modifier = Modifier.testTag("admin_skill_$key")
+                                )
+                            }
+                        }
                     }
                 }
-            } else {
-                Text(text = "Tap to see the license key", color = JarvisTextMuted, style = MaterialTheme.typography.bodySmall)
+
+                3 -> {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Security & Threat Audit Feed (${uiState.guardState.recentAlerts.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = JarvisCyanDim
+                            )
+                            OutlinedButton(
+                                onClick = onClearGuardLogs,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Text("Clear Feed", color = JarvisCrimsonAlarm)
+                            }
+                        }
+                    }
+                    if (uiState.guardState.recentAlerts.isEmpty()) {
+                        item {
+                            Surface(color = JarvisAdminSurface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = JarvisEmerald)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("All monitored channels clear. No active guard incidents.", style = MaterialTheme.typography.bodySmall, color = JarvisEmerald)
+                                }
+                            }
+                        }
+                    } else {
+                        items(uiState.guardState.recentAlerts, key = { it.id }) { alert ->
+                            Surface(
+                                color = JarvisAdminSurface,
+                                border = BorderStroke(1.dp, JarvisCrimsonAlarm.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${alert.sourceType} • ${alert.riskLevel}", style = MaterialTheme.typography.labelMedium, color = JarvisGold, fontWeight = FontWeight.Bold)
+                                    Text(alert.senderOrNumber, style = MaterialTheme.typography.bodySmall, color = JarvisBrightCyan)
+                                    Text(alert.summary, style = MaterialTheme.typography.bodySmall, color = JarvisTextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun tierAccentColor(tier: JarvisLicenseTier): Color {
+    return when (tier) {
+        JarvisLicenseTier.ADMIN -> JarvisLiquidGold
+        JarvisLicenseTier.PREMIUM -> JarvisCyanDim
+        JarvisLicenseTier.NORMAL -> JarvisEmerald
+    }
+}
+
+@Composable
+private fun AdminSparkMetricCard(
+    title: String,
+    value: String,
+    deltaLabel: String,
+    positive: Boolean,
+    icon: ImageVector,
+    accent: Color,
+    sparkPoints: List<Float>,
+    modifier: Modifier = Modifier
+) {
+    val badgeColor = if (positive) JarvisEmerald else JarvisAlertRed
+    Surface(
+        color = JarvisAdminSurface,
+        border = BorderStroke(1.dp, JarvisBorder),
+        shape = RoundedCornerShape(18.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = JarvisTextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(JarvisSurfaceElevated, RoundedCornerShape(8.dp))
+                ) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                color = JarvisTextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    color = badgeColor.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = deltaLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .width(56.dp)
+                        .height(22.dp)
+                ) {
+                    if (sparkPoints.size >= 2) {
+                        val stepX = size.width / (sparkPoints.size - 1)
+                        val path = Path()
+                        sparkPoints.forEachIndexed { i, v ->
+                            val x = i * stepX
+                            val y = size.height * (1f - v.coerceIn(0.05f, 0.95f))
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        drawPath(
+                            path = path,
+                            color = badgeColor,
+                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AdminField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label, color = JarvisTextMuted) },
-        singleLine = true,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = JarvisTextPrimary,
-            unfocusedTextColor = JarvisTextPrimary,
-            focusedBorderColor = JarvisCyan,
-            unfocusedBorderColor = JarvisBorder,
-            cursorColor = JarvisCyan
-        ),
+private fun AdminActivityBarChartCard(
+    adminCount: Int,
+    premiumCount: Int,
+    normalCount: Int,
+    memoriesCount: Int,
+    shieldScore: Int
+) {
+    val barLabels = remember { listOf("ADM", "PRM", "NRM", "MEM", "SHD", "NOW") }
+    val primaryBars = remember(adminCount, premiumCount, normalCount, memoriesCount, shieldScore) {
+        listOf(
+            (adminCount * 0.25f).coerceIn(0.25f, 0.72f),
+            (premiumCount * 0.22f + 0.28f).coerceIn(0.25f, 0.75f),
+            (normalCount * 0.18f + 0.22f).coerceIn(0.22f, 0.70f),
+            (memoriesCount * 0.08f + 0.30f).coerceIn(0.26f, 0.76f),
+            (shieldScore / 130f).coerceIn(0.30f, 0.80f),
+            0.55f
+        )
+    }
+    val stackedBars = remember(adminCount, premiumCount, normalCount) {
+        listOf(0.20f, 0.26f, 0.22f, 0.18f, 0.16f, 0.24f)
+    }
+
+    Surface(
+        color = JarvisAdminSurface,
+        border = BorderStroke(1.dp, JarvisBorder),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
-    )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "License Tiers & Security Pulse",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = JarvisTextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Primary: Core Activity • Muted: Tier Capacity",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = JarvisTextMuted
+                    )
+                }
+                Surface(
+                    color = JarvisCyanDim,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "Live Telemetry",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = JarvisAdminDeepNavy,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            val chartGridColor = JarvisBorder.copy(alpha = 0.55f)
+            val chartTopStackColor = JarvisCyanDim
+            val chartBottomStackColor = JarvisEmerald
+            val chartTrendColor = JarvisTextPrimary.copy(alpha = 0.85f)
+            val chartDotBg = JarvisAdminDeepNavy
+            val chartDotFg = JarvisTextPrimary
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp)
+            ) {
+                val count = barLabels.size
+                val slotWidth = size.width / count
+                val barWidth = (slotWidth * 0.42f).coerceAtMost(28.dp.toPx())
+                val corner = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+
+                for (g in 1..3) {
+                    val y = size.height * (g / 4f)
+                    drawLine(chartGridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                }
+
+                val trendPath = Path()
+                for (i in 0 until count) {
+                    val cx = slotWidth * i + slotWidth / 2f
+                    val baseH = size.height * primaryBars[i]
+                    val topH = size.height * stackedBars[i]
+                    val totalTop = (size.height - baseH - topH).coerceAtLeast(6.dp.toPx())
+
+                    // Top stack
+                    drawRoundRect(
+                        color = chartTopStackColor,
+                        topLeft = Offset(cx - barWidth / 2f, totalTop),
+                        size = Size(barWidth, topH + 6.dp.toPx()),
+                        cornerRadius = corner
+                    )
+                    // Bottom stack
+                    drawRoundRect(
+                        color = chartBottomStackColor,
+                        topLeft = Offset(cx - barWidth / 2f, size.height - baseH),
+                        size = Size(barWidth, baseH),
+                        cornerRadius = corner
+                    )
+
+                    val dotY = (size.height - baseH * 0.7f).coerceIn(12f, size.height - 10f)
+                    if (i == 0) trendPath.moveTo(cx, dotY) else trendPath.lineTo(cx, dotY)
+                }
+                drawPath(trendPath, color = chartTrendColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                for (i in 0 until count) {
+                    val cx = slotWidth * i + slotWidth / 2f
+                    val baseH = size.height * primaryBars[i]
+                    val dotY = (size.height - baseH * 0.7f).coerceIn(12f, size.height - 10f)
+                    drawCircle(color = chartDotBg, radius = 4.dp.toPx(), center = Offset(cx, dotY))
+                    drawCircle(color = chartDotFg, radius = 2.5.dp.toPx(), center = Offset(cx, dotY))
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceAround
+            ) {
+                barLabels.forEach { lbl ->
+                    Text(
+                        text = lbl,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = JarvisTextMuted
+                    )
+                }
+            }
+        }
+    }
 }
 
-/** Tiny admin activity log (last 50 entries, private prefs). */
-object JarvisActivityLog {
-    private const val PREFS = "jarvis_admin_log"
-    private const val KEY = "entries"
+@Composable
+private fun AdminShieldPulseCard(
+    shieldScore: Int,
+    linkedPercent: Int,
+    recoveryStatus: String,
+    aiProvider: String,
+    ttsProvider: String
+) {
+    Surface(
+        color = JarvisAdminSurface,
+        border = BorderStroke(1.dp, JarvisBorder),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Shield & Engine Pulse", style = MaterialTheme.typography.titleSmall, color = JarvisTextPrimary, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(110.dp, 76.dp)
+                ) {
+                    val pulseTrackColor = JarvisSurfaceElevated
+                    val pulseFillColor = JarvisEmerald
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val stroke = 11.dp.toPx()
+                        val arcSize = Size(size.width - stroke, (size.width - stroke))
+                        val topLeft = Offset(stroke / 2f, stroke / 2f)
+                        drawArc(
+                            color = pulseTrackColor,
+                            startAngle = 180f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            color = pulseFillColor,
+                            startAngle = 180f,
+                            sweepAngle = 180f * (shieldScore.coerceIn(0, 100) / 100f),
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = stroke, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        text = "$shieldScore%",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = JarvisTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 24.dp)
+                    )
+                }
 
-    fun log(context: Context, action: String) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val existing = entries(context).toMutableList()
-        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
-            .format(java.util.Date())
-        existing.add(0, "$stamp — $action")
-        val arr = JSONArray()
-        existing.take(50).forEach { arr.put(it) }
-        prefs.edit().putString(KEY, arr.toString()).apply()
-    }
-
-    fun entries(context: Context): List<String> {
-        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { arr.getString(it) }
-        }.getOrDefault(emptyList())
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        color = JarvisCyanDim,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(
+                                text = "Healthy • $linkedPercent% Cloud Linked",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = JarvisAdminDeepNavy,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = recoveryStatus,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = JarvisAdminDeepNavy.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Text("AI: $aiProvider • Voice: $ttsProvider", style = MaterialTheme.typography.labelSmall, color = JarvisTextMuted)
+                }
+            }
+        }
     }
 }
+
+@Composable
+private fun AdminNeedsAttentionCard(
+    threatCount: Int,
+    guardAlertCount: Int,
+    disabledSkills: Int,
+    onInspectLogs: () -> Unit,
+    onInspectSkills: () -> Unit,
+    onInspectUsers: () -> Unit
+) {
+    Surface(
+        color = JarvisAdminSurface,
+        border = BorderStroke(1.dp, JarvisBorder),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Needs attention",
+                style = MaterialTheme.typography.titleSmall,
+                color = JarvisTextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            AttentionRow(
+                icon = Icons.Filled.Warning,
+                tint = if (threatCount > 0 || guardAlertCount > 0) JarvisAlertRed else JarvisEmerald,
+                title = if (threatCount + guardAlertCount > 0) "${threatCount + guardAlertCount} Security Events Flagged" else "No Active Threat Alerts",
+                subtitle = "Tap to inspect Call, Notification & APK Guard feed",
+                onClick = onInspectLogs
+            )
+            AttentionRow(
+                icon = Icons.Filled.Tune,
+                tint = if (disabledSkills > 0) JarvisGold else JarvisCyanDim,
+                title = if (disabledSkills > 0) "$disabledSkills Skill Module(s) Paused" else "All 8 Agent Skills Active",
+                subtitle = "Manage Voice, Family Guard & Offline Dual-Core",
+                onClick = onInspectSkills
+            )
+            AttentionRow(
+                icon = Icons.Filled.Key,
+                tint = JarvisLiquidGold,
+                title = "3-Tier License Key Vault Ready",
+                subtitle = "ADM (Owner) • PRM (Pro) • NRM (Standard)",
+                onClick = onInspectUsers
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttentionRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .background(tint.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = JarvisTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = JarvisTextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = JarvisTextMuted, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun LicenseTierGeneratorRow(
+    title: String,
+    prefixHint: String,
+    description: String,
+    icon: ImageVector,
+    accent: Color,
+    buttonLabel: String,
+    buttonTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(24.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, style = MaterialTheme.typography.labelLarge, color = accent, fontWeight = FontWeight.Bold)
+                    Text(prefixHint, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = JarvisTextMuted)
+                }
+                Text(description, style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+            }
+            Button(
+                onClick = onClick,
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = JarvisNavy),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.height(48.dp).testTag(buttonTag)
+            ) {
+                Text(buttonLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+

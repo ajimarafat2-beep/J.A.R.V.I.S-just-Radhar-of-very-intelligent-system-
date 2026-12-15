@@ -1,15 +1,24 @@
 <resources>
     <string name="app_name">Jarvis</string>
     <string name="nav_chat">J.A.R.V.I.S</string>
+    <string name="nav_live_voice">Live Voice &amp; Reminders</string>
+    <string name="nav_family_guard">Family Face Guard</string>
+    <string name="nav_vision_scanner">Product &amp; Health Scan</string>
     <string name="nav_studio">AI Studio &amp; Discovery</string>
     <string name="nav_phone_control">Phone Control &amp; Camera</string>
+    <string name="nav_watch_hub">Watch &amp; Fitband Hub</string>
     <string name="nav_smart_home">Google Home &amp; IoT</string>
     <string name="nav_queue">Task Queue</string>
     <string name="nav_bluetooth">Bluetooth</string>
     <string name="nav_wifi">Wi-Fi</string>
     <string name="nav_connectors">Airbnb, Bank &amp; Apps</string>
-    <string name="nav_security">Security &amp; Scam Shield</string>
+    <string name="nav_security">Security &amp; Call Guard</string>
     <string name="nav_settings">Settings</string>
+    <string name="nav_admin_dashboard">Admin Command Center</string>
+    <string name="watch_hub_title">Universal Watch &amp; Fitband HUD</string>
+    <string name="watch_hub_subtitle">All Brands BLE GATT • Vitals, Dials &amp; Remote</string>
+    <string name="watch_sync_now">Sync Now</string>
+    <string name="watch_find_device">Find Watch</string>
     <string name="accessibility_service_description">Allows JARVIS to execute full hands-free phone navigation (Back, Home, Recents, Notifications, Quick Settings, Lock Screen, Screenshot, and Scroll gestures) when requested by the user.</string>
 
     <string name="chat_title">JARVIS</string>

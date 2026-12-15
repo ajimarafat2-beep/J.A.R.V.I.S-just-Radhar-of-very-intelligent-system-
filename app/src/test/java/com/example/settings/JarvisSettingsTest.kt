@@ -8,13 +8,15 @@ import org.junit.Test
 class JarvisSettingsTest {
 
     @Test
-    fun defaultSettings_usesEnglishLanguageAndJarvisWakeWord() {
+    fun defaultSettings_usesAutoLanguageAndJarvisWakeWord() {
         val defaults = JarvisSettings()
-        assertEquals(AppLanguage.ENGLISH, defaults.language)
+        assertEquals(AppLanguage.AUTO, defaults.language)
+        assertEquals("Sir", defaults.addressName)
         assertEquals("Jarvis", defaults.wakeWord)
         assertTrue(defaults.liveVoiceChatEnabled)
         assertTrue(defaults.voiceReplyEnabled)
         assertFalse(defaults.offlineIsolationMode)
+        assertEquals(AppThemeMode.SYSTEM, defaults.themeMode)
     }
 
     @Test

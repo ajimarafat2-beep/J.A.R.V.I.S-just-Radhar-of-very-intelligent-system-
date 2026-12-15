@@ -42,12 +42,14 @@ class ConnectedAccountsManager(context: Context) {
 
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
 
-    private val _vaultUnlocked = MutableStateFlow(!isDeviceSecured())
+    private val _vaultUnlocked = MutableStateFlow(false)
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
 
     private val _airbnbIcalUrl = MutableStateFlow(prefs.getString(KEY_AIRBNB_ICAL, "").orEmpty())
@@ -58,6 +60,12 @@ class ConnectedAccountsManager(context: Context) {
 
     private val _bankPortals = MutableStateFlow(loadBankPortals())
     val bankPortals: StateFlow<List<BankPortalEntry>> = _bankPortals.asStateFlow()
+
+    fun refreshVaultDefaultState() {
+        if (!isDeviceSecured()) {
+            _vaultUnlocked.value = true
+        }
+    }
 
     fun isDeviceSecured(): Boolean {
         val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false

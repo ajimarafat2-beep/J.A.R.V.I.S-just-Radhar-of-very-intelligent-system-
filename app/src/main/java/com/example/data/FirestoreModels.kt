@@ -80,6 +80,11 @@ data class UserProfile(
     val email: String? = null,
     val photoUrl: String? = null,
     val preferredLanguage: String? = null,
+    val addressName: String? = null,
+    val wakeWord: String? = null,
+    val licenseTier: String? = null,
+    val licenseKeyHash: String? = null,
+    val butlerHumor: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -97,6 +102,47 @@ data class StudioCreation(
     val voiceName: String? = null,
     val durationSeconds: Int = 0,
     val localFilePath: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudFamilyIdentity(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val fullName: String = "",
+    val age: Int = 0,
+    val relationship: String = "",
+    val callAs: String = "",
+    val photoPath: String = "",
+    val embeddingCsv: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudMemory(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val content: String = "",
+    val category: String = "FACT",
+    val isHighPriority: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudSecurityAlert(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val sourceType: String = "",
+    val senderOrNumber: String = "",
+    val summary: String = "",
+    val riskLevel: String = "CAUTION",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

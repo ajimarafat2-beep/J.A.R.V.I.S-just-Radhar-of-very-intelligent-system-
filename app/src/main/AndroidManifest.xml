@@ -17,21 +17,15 @@
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
-    <!-- Call management (M41): voice dial, call log, call screening -->
-    <uses-permission android:name="android.permission.CALL_PHONE" />
-    <uses-permission android:name="android.permission.READ_CALL_LOG" />
-    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-
-    <!-- Overlay permission for the floating mini orb (Slice C, P2-4) -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-
     <!-- Always-On Security Shield, Virus Scanner & Package Removal Confirmation -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Legacy Bluetooth permissions for Android 11 (API 30) and lower -->
     <uses-permission
@@ -75,6 +69,9 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera.flash"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.telephony"
         android:required="false" />
 
     <!-- Allow JARVIS offline action engine and Google Home bridge to resolve installed apps -->
@@ -135,29 +132,25 @@
                 android:resource="@xml/jarvis_accessibility_service" />
         </service>
 
-        <!-- Slice C, P2-4: floating mini orb over any app (overlay service). -->
-        <service
-            android:name=".voice.JarvisFloatingOrbService"
-            android:exported="false" />
-
-        <!-- NOTE (Slice C): the accessibility service is already declared
-             above as .control.JarvisAccessibilityService (P2-2/P2-3 live
-             there). No second declaration — see agent/JarvisAccessibilityService.kt. -->
-
         <service
             android:name=".security.JarvisShieldService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
         <service
-            android:name=".voice.JarvisVoiceService"
-            android:exported="false"
-            android:foregroundServiceType="microphone" />
-
-        <!-- M41: call screening — blocklist + unknown-caller screening. -->
-        <service
-            android:name=".calls.JarvisCallScreeningService"
+            android:name=".guard.JarvisNotificationGuardService"
             android:exported="true"
+            android:label="J.A.R.V.I.S Notification Security Guard"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".guard.JarvisCallScreeningService"
+            android:exported="true"
+            android:label="J.A.R.V.I.S Call &amp; Scam Guard"
             android:permission="android.permission.BIND_SCREENING_SERVICE">
             <intent-filter>
                 <action android:name="android.telecom.CallScreeningService" />
@@ -184,4 +177,3 @@
     </application>
 
 </manifest>
-

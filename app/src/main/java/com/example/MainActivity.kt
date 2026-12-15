@@ -231,6 +231,9 @@ private fun JarvisAppRoot(
     var setupCompleted by rememberSaveable {
         mutableStateOf(onboardingPrefs.getBoolean("setup_done", false))
     }
+    var guestMode by rememberSaveable {
+        mutableStateOf(onboardingPrefs.getBoolean("guest_mode", false))
+    }
     val currentUser by remember { Firebase.auth.authStateFlow() }
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
 
@@ -258,10 +261,45 @@ private fun JarvisAppRoot(
                 }
             )
         }
+        guestMode && currentUser == null -> {
+            key("guest") {
+                val app = context.applicationContext as Application
+                val creationsRepository = remember("guest") { JarvisCreationsRepository(app) }
+                val agentViewModel: JarvisAgentViewModel = viewModel(
+                    key = "guest",
+                    factory = JarvisAgentViewModel.provideFactory(
+                        application = app,
+                        currentUserId = "guest",
+                        creationsRepository = creationsRepository,
+                        userDisplayName = "Guest",
+                        userEmail = null,
+                        userPhotoUrl = null
+                    )
+                )
+                JarvisWorkspaceApp(
+                    assistTriggerToken = assistTriggerToken,
+                    currentUser = null,
+                    agentViewModel = agentViewModel,
+                    themeMode = themeMode,
+                    orbSizePreset = orbSizePreset,
+                    onSelectThemeMode = onSelectThemeMode,
+                    onSelectOrbSize = onSelectOrbSize,
+                    onReopenSetup = { setupCompleted = false },
+                    onSignOut = {
+                        onboardingPrefs.edit().putBoolean("guest_mode", false).apply()
+                        guestMode = false
+                    }
+                )
+            }
+        }
         currentUser == null -> {
             JarvisAuthScreen(
                 onAuthSuccess = { /* authStateFlow emits signed-in user automatically */ },
-                onBackToSetup = { setupCompleted = false }
+                onBackToSetup = { setupCompleted = false },
+                onContinueAsGuest = {
+                    onboardingPrefs.edit().putBoolean("guest_mode", true).apply()
+                    guestMode = true
+                }
             )
         }
         else -> {
@@ -309,7 +347,7 @@ private fun JarvisAppRoot(
 @Composable
 private fun JarvisWorkspaceApp(
     assistTriggerToken: Int = 0,
-    currentUser: FirebaseUser,
+    currentUser: FirebaseUser?,
     agentViewModel: JarvisAgentViewModel,
     themeMode: com.example.settings.AppThemeMode,
     orbSizePreset: String,
@@ -329,8 +367,8 @@ private fun JarvisWorkspaceApp(
     if (!agentState.licenseState.isUnlocked) {
         JarvisLicenseGateScreen(
             licenseState = agentState.licenseState,
-            userEmail = currentUser.email,
-            userDisplayName = currentUser.displayName,
+            userEmail = currentUser?.email,
+            userDisplayName = currentUser?.displayName,
             onActivateWithKey = agentViewModel::activateLicenseWithKey,
             onActivateFreeNormal = agentViewModel::activateFreeNormalLicense,
             onClaimOwnerAdmin = agentViewModel::claimOwnerAdminLicense,
@@ -858,11 +896,11 @@ private fun JarvisWorkspaceApp(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                                        text = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Guest",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = JarvisTextPrimary
                                     )
-                                    currentUser.email?.let { mail ->
+                                    currentUser?.email?.let { mail ->
                                         Text(
                                             text = mail,
                                             style = MaterialTheme.typography.labelSmall,

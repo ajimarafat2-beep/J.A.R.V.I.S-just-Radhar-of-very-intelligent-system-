@@ -42,6 +42,29 @@ data class JarvisSettings(
     val avatarAnimationMode: AvatarAnimationMode = AvatarAnimationMode.FULL,
     val avatarSize: AvatarSizeOption = AvatarSizeOption.MEDIUM,
     val sleepModeEnabled: Boolean = false,
+    val geminiApiKey: String = "",
+    val openAiApiKey: String = "",
+    val anthropicApiKey: String = "",
+    val elevenLabsApiKey: String = "",
+    val standingRules: String = "",
+    val characterStyle: String = "orb",
+    val morningBriefingEnabled: Boolean = true,
+    val appLockEnabled: Boolean = false,
+    val appLockPin: String = "",
+    val personaMode: String = "butler",
+    val orbAccent: String = "cyan",
+    val orbParticles: String = "medium",
+    val bargeInEnabled: Boolean = false,
+    val ownerVoiceCheckEnabled: Boolean = false,
+    val writeActionsEnabled: Boolean = false,
+    val sixAmBriefingEnabled: Boolean = false,
+    val freeLlmApiKey: String = "",
+    val freeLlmBaseUrl: String = "https://api.freellmapi.com",
+    val groqApiKey: String = "",
+    val groqModel: String = "openai/gpt-oss-20b",
+    val fishAudioApiKey: String = "",
+    val fishAudioVoiceId: String = "",
+    val fishAudioModel: String = "s3-pro-free",
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM
 )
 
@@ -92,6 +115,29 @@ class JarvisSettingsRepository(context: Context) {
             avatarAnimationMode = animMode,
             avatarSize = avatarSize,
             sleepModeEnabled = prefs.getBoolean(KEY_SLEEP_MODE, false),
+            geminiApiKey = prefs.getString("gemini_api_key", "") ?: "",
+            openAiApiKey = prefs.getString("openai_api_key", "") ?: "",
+            anthropicApiKey = prefs.getString("anthropic_api_key", "") ?: "",
+            elevenLabsApiKey = prefs.getString("elevenlabs_api_key", "") ?: "",
+            standingRules = prefs.getString("standing_rules", "") ?: "",
+            characterStyle = prefs.getString("character_style", "orb") ?: "orb",
+            morningBriefingEnabled = prefs.getBoolean("morning_briefing_enabled", true),
+            appLockEnabled = prefs.getBoolean("app_lock_enabled", false),
+            appLockPin = prefs.getString("app_lock_pin", "") ?: "",
+            personaMode = prefs.getString("persona_mode", "butler") ?: "butler",
+            orbAccent = prefs.getString("orb_accent", "cyan") ?: "cyan",
+            orbParticles = prefs.getString("orb_particles", "medium") ?: "medium",
+            bargeInEnabled = prefs.getBoolean("barge_in_enabled", false),
+            ownerVoiceCheckEnabled = prefs.getBoolean("owner_voice_check_enabled", false),
+            writeActionsEnabled = prefs.getBoolean("write_actions_enabled", false),
+            sixAmBriefingEnabled = prefs.getBoolean("six_am_briefing_enabled", false),
+            freeLlmApiKey = prefs.getString("free_llm_api_key", "") ?: "",
+            freeLlmBaseUrl = prefs.getString("free_llm_base_url", "https://api.freellmapi.com") ?: "https://api.freellmapi.com",
+            groqApiKey = prefs.getString("groq_api_key", "") ?: "",
+            groqModel = prefs.getString("groq_model", "openai/gpt-oss-20b") ?: "openai/gpt-oss-20b",
+            fishAudioApiKey = prefs.getString("fish_audio_api_key", "") ?: "",
+            fishAudioVoiceId = prefs.getString("fish_audio_voice_id", "") ?: "",
+            fishAudioModel = prefs.getString("fish_audio_model", "s3-pro-free") ?: "s3-pro-free",
             themeMode = themeMode
         )
     }
@@ -195,6 +241,30 @@ class JarvisSettingsRepository(context: Context) {
         prefs.edit().clear().apply()
         _settings.value = JarvisSettings()
     }
+
+    fun setGeminiApiKey(value: String) { prefs.edit().putString("gemini_api_key", value).apply(); _settings.update { it.copy(geminiApiKey = value) } }
+    fun setOpenAiApiKey(value: String) { prefs.edit().putString("openai_api_key", value).apply(); _settings.update { it.copy(openAiApiKey = value) } }
+    fun setAnthropicApiKey(value: String) { prefs.edit().putString("anthropic_api_key", value).apply(); _settings.update { it.copy(anthropicApiKey = value) } }
+    fun setElevenLabsApiKey(value: String) { prefs.edit().putString("elevenlabs_api_key", value).apply(); _settings.update { it.copy(elevenLabsApiKey = value) } }
+    fun setStandingRules(value: String) { prefs.edit().putString("standing_rules", value).apply(); _settings.update { it.copy(standingRules = value) } }
+    fun setCharacterStyle(value: String) { prefs.edit().putString("character_style", value).apply(); _settings.update { it.copy(characterStyle = value) } }
+    fun setAppLockPin(value: String) { prefs.edit().putString("app_lock_pin", value).apply(); _settings.update { it.copy(appLockPin = value) } }
+    fun setPersonaMode(value: String) { prefs.edit().putString("persona_mode", value).apply(); _settings.update { it.copy(personaMode = value) } }
+    fun setOrbAccent(value: String) { prefs.edit().putString("orb_accent", value).apply(); _settings.update { it.copy(orbAccent = value) } }
+    fun setOrbParticles(value: String) { prefs.edit().putString("orb_particles", value).apply(); _settings.update { it.copy(orbParticles = value) } }
+    fun setFreeLlmApiKey(value: String) { prefs.edit().putString("free_llm_api_key", value).apply(); _settings.update { it.copy(freeLlmApiKey = value) } }
+    fun setFreeLlmBaseUrl(value: String) { prefs.edit().putString("free_llm_base_url", value).apply(); _settings.update { it.copy(freeLlmBaseUrl = value) } }
+    fun setGroqApiKey(value: String) { prefs.edit().putString("groq_api_key", value).apply(); _settings.update { it.copy(groqApiKey = value) } }
+    fun setGroqModel(value: String) { prefs.edit().putString("groq_model", value).apply(); _settings.update { it.copy(groqModel = value) } }
+    fun setFishAudioApiKey(value: String) { prefs.edit().putString("fish_audio_api_key", value).apply(); _settings.update { it.copy(fishAudioApiKey = value) } }
+    fun setFishAudioVoiceId(value: String) { prefs.edit().putString("fish_audio_voice_id", value).apply(); _settings.update { it.copy(fishAudioVoiceId = value) } }
+    fun setFishAudioModel(value: String) { prefs.edit().putString("fish_audio_model", value).apply(); _settings.update { it.copy(fishAudioModel = value) } }
+    fun setMorningBriefingEnabled(value: Boolean) { prefs.edit().putBoolean("morning_briefing_enabled", value).apply(); _settings.update { it.copy(morningBriefingEnabled = value) } }
+    fun setAppLockEnabled(value: Boolean) { prefs.edit().putBoolean("app_lock_enabled", value).apply(); _settings.update { it.copy(appLockEnabled = value) } }
+    fun setBargeInEnabled(value: Boolean) { prefs.edit().putBoolean("barge_in_enabled", value).apply(); _settings.update { it.copy(bargeInEnabled = value) } }
+    fun setOwnerVoiceCheckEnabled(value: Boolean) { prefs.edit().putBoolean("owner_voice_check_enabled", value).apply(); _settings.update { it.copy(ownerVoiceCheckEnabled = value) } }
+    fun setWriteActionsEnabled(value: Boolean) { prefs.edit().putBoolean("write_actions_enabled", value).apply(); _settings.update { it.copy(writeActionsEnabled = value) } }
+    fun setSixAmBriefingEnabled(value: Boolean) { prefs.edit().putBoolean("six_am_briefing_enabled", value).apply(); _settings.update { it.copy(sixAmBriefingEnabled = value) } }
 
     companion object {
         private const val PREFS_NAME = "jarvis_ai_settings"

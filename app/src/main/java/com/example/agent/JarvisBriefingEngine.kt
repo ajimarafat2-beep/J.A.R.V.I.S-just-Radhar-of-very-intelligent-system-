@@ -1,7 +1,10 @@
 package com.example.agent
 
 import com.example.queue.OfflineTaskEntity
-import com.example.queue.ReminderEntity
+import com.example.data.SmartSmartReminderEntity
+import com.example.data.isCompleted
+import com.example.data.remindAtMillis
+import com.example.data.text
 import com.example.queue.TaskStatus
 import java.io.File
 import java.text.SimpleDateFormat
@@ -22,7 +25,7 @@ class JarvisBriefingEngine(private val context: android.content.Context) {
 
     fun compileOvernightReport(
         tasks: List<OfflineTaskEntity>,
-        reminders: List<ReminderEntity>,
+        reminders: List<SmartReminderEntity>,
         messages: List<AgentMessage>
     ): List<BriefingItem> {
         val completed = tasks.filter { it.status == TaskStatus.COMPLETED }
@@ -78,7 +81,7 @@ class JarvisBriefingEngine(private val context: android.content.Context) {
 
     fun compileWakeUpBriefing(
         now: Calendar,
-        reminders: List<ReminderEntity>,
+        reminders: List<SmartReminderEntity>,
         news: String?
     ): String {
         val hour = now.get(Calendar.HOUR_OF_DAY)

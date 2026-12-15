@@ -162,6 +162,8 @@ class JarvisVoiceEngine(
         mainHandler.post { beginRecognition(isWakePass = false) }
     }
 
+    fun stopWakeWordListener() { stopAllListening() }
+
     fun stopAllListening() {
         wakeModeActive = false
         liveSessionActive = false

@@ -21,6 +21,7 @@ import com.example.family.FaceScanOutcome
 import com.example.guard.GuardLiveState
 import com.example.license.LicenseStateSnapshot
 import com.example.nlp.LocalNlpStatus
+import com.example.queue.ConversationSummary
 import com.example.queue.OfflineTaskEntity
 import com.example.queue.OfflineTaskMetrics
 import com.example.queue.TaskStatus
@@ -49,7 +50,8 @@ enum class AgentRoute {
     WIFI,
     SECURITY,
     SETTINGS,
-    ADMIN_DASHBOARD
+    ADMIN_DASHBOARD,
+    AGENT_BOARD
 }
 
 enum class MessageSender {
@@ -200,6 +202,15 @@ data class JarvisAgentUiState(
     val discoveryLinks: List<LiveVerifiedLink> = emptyList(),
     val discoveryLoading: Boolean = false,
     val discoverySummary: String? = null,
+    val conversations: List<ConversationSummary> = emptyList(),
+    val currentConversationId: String = "",
+    val savedMemories: List<com.example.agent.MemoryEntity> = emptyList(),
+    val routines: List<Routine> = emptyList(),
+    val messageFeedback: Map<String, Boolean> = emptyMap(),
+    val todayNewsSummary: String? = null,
+    val morningBriefingEnabled: Boolean = false,
+    val morningBriefingText: String? = null,
+    val quickTimerEndsAtMillis: Long = 0L,
     // Connected Accounts Vault (Airbnb & Banking)
     val vaultUnlocked: Boolean = true,
     val vaultDeviceSecured: Boolean = false,
@@ -251,4 +262,16 @@ data class JarvisAgentUiState(
             happyPulseActive = happyPulseActive,
             sleepModeEnabled = settings.sleepModeEnabled
         )
+}
+
+fun estimateTaskTime(task: OfflineTaskEntity): String {
+    val remaining = (task.totalSteps - task.completedSteps).coerceAtLeast(1)
+    val perStepMinutes = if (task.prompt.contains("search", true) || task.prompt.contains("web", true) || task.prompt.contains("download", true)) 2 else 1
+    val totalMinutes = remaining * perStepMinutes
+    val hours = totalMinutes / 60; val minutes = totalMinutes % 60
+    return when {
+        hours > 0 && minutes > 0 -> "about $hours hour${if (hours > 1) "s" else ""} $minutes minutes"
+        hours > 0 -> "about $hours hour${if (hours > 1) "s" else ""}"
+        else -> "about $minutes minute${if (minutes > 1) "s" else ""}"
+    }
 }

@@ -66,7 +66,10 @@ data class OfflineTaskEntity(
     val maxRetries: Int = 3,
     val resultSummary: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val completedAtMillis: Long? = null
+    val completedAtMillis: Long? = null,
+    val checkpointStep: String = "",
+    val completedSteps: Int = 0,
+    val totalSteps: Int = 1
 )
 
 @Dao
@@ -107,7 +110,9 @@ interface OfflineTaskDao {
         FamilyIdentityEntity::class,
         MemoryEntity::class,
         SmartReminderEntity::class,
-        SecurityAlertEntity::class
+        SecurityAlertEntity::class,
+        ReminderEntity::class,
+        com.example.agent.RoutineEntity::class
     ],
     version = 3,
     exportSchema = false
@@ -118,6 +123,8 @@ abstract class JarvisLocalDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun smartReminderDao(): SmartReminderDao
     abstract fun securityAlertDao(): SecurityAlertDao
+    abstract fun reminderDao(): ReminderDao
+    abstract fun routineDao(): com.example.agent.RoutineDao
 
     companion object {
         @Volatile
@@ -136,4 +143,39 @@ abstract class JarvisLocalDatabase : RoomDatabase() {
             }
         }
     }
+}
+
+data class ConversationSummary(
+    val conversationId: String,
+    val title: String,
+    val lastTimestamp: Long,
+    val messageCount: Int
+)
+
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey val id: String,
+    val text: String,
+    val remindAtMillis: Long,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val isCompleted: Boolean = false,
+    val isRecurring: Boolean = false
+)
+
+@Dao
+interface ReminderDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(reminder: ReminderEntity)
+    @Query("SELECT * FROM reminders ORDER BY remindAtMillis ASC")
+    fun observeAllReminders(): Flow<List<ReminderEntity>>
+    @Query("SELECT * FROM reminders WHERE isCompleted = 0 ORDER BY remindAtMillis ASC")
+    suspend fun getPendingReminders(): List<ReminderEntity>
+    @Query("SELECT * FROM reminders WHERE isCompleted = 0 AND remindAtMillis <= :upToMillis ORDER BY remindAtMillis ASC")
+    suspend fun getDueReminders(upToMillis: Long): List<ReminderEntity>
+    @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
+    suspend fun getReminderById(id: String): ReminderEntity?
+    @Query("UPDATE reminders SET isCompleted = :completed WHERE id = :id")
+    suspend fun setCompleted(id: String, completed: Boolean)
+    @Query("DELETE FROM reminders WHERE id = :id")
+    suspend fun deleteReminderById(id: String)
 }

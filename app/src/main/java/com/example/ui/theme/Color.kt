@@ -177,3 +177,12 @@ val JarvisGlassBorder: Color
     @Composable
     @ReadOnlyComposable
     get() = LocalJarvisPalette.current.glassBorder
+
+// Compat tokens for pre-sync screens (light palette + orb accent).
+val JarvisLightBackground = Color(0xFFF2F7FB)
+val JarvisLightSurface = Color(0xFFFFFFFF)
+val JarvisLightSurfaceElevated = Color(0xFFE8F0F7)
+val JarvisLightBorder = Color(0xFFD2DEE8)
+val JarvisLightTextPrimary = Color(0xFF0B1F33)
+val JarvisLightTextMuted = Color(0xFF54708A)
+val JarvisPurple = Color(0xFFB388FF)

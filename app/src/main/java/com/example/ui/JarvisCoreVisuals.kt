@@ -126,7 +126,8 @@ fun JarvisHologramOrb(
     voiceRmsProvider: (() -> Float)? = null,
     alertRed: Boolean = false,
     idleCyan: Boolean = false,
-    animateMotion: Boolean = true
+    animateMotion: Boolean = true,
+    animate: Boolean = true
 ) {
     val isDark = JarvisIsDarkTheme
     val primaryInk = JarvisTextPrimary

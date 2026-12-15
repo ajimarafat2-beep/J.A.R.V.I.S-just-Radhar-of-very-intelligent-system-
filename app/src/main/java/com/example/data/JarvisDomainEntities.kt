@@ -113,3 +113,8 @@ interface SecurityAlertDao {
     @Query("DELETE FROM security_alerts")
     suspend fun clearAll()
 }
+
+// Compat accessors for pre-sync screens/engine.
+val SmartReminderEntity.text: String get() = title
+val SmartReminderEntity.remindAtMillis: Long get() = dueAtMillis
+val SmartReminderEntity.isCompleted: Boolean get() = false

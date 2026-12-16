@@ -197,6 +197,13 @@ fun JarvisChatScreen(
         if (bmp != null) attachedBitmap = bmp
     }
 
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) onSendMessage("Video attached: $uri — analyze this video, Sir.", null) }
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onSendMessage("File attached: $uri — read and summarize this file, Sir.", null) }
+
     LaunchedEffect(uiState.messages.size) {
         if (uiState.messages.isNotEmpty()) {
             listState.animateScrollToItem(uiState.messages.lastIndex)
@@ -507,7 +514,7 @@ fun JarvisChatScreen(
                         onValueChange = { inputText = it },
                         placeholder = {
                             Text(
-                                text = "Message Jarvis",
+                                text = "Message",
                                 color = JarvisTextMuted,
                                 style = MaterialTheme.typography.bodyLarge
                             )
@@ -558,15 +565,9 @@ fun JarvisChatScreen(
                             isVoiceLive -> JarvisGold
                             else -> JarvisSurfaceElevated
                         },
-                        onClick = {
-                            if (canSend) {
-                                dispatchInput()
-                            } else {
-                                onNavigateRoute(AgentRoute.LIVE_VOICE)
-                            }
-                        },
+                        onClick = { if (canSend) dispatchInput() },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(if (canSend) 44.dp else 0.dp)
                             .testTag("chat_send_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -606,59 +607,23 @@ fun JarvisChatScreen(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "Jarvis Tools & Vision",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = JarvisTextPrimary
-                )
-                QuickSheetItem(Icons.Filled.QrCodeScanner, "Camera Vision (Product, Food & Label Scan)") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.VISION_SCANNER)
-                }
-                QuickSheetItem(Icons.Filled.Face, "Family Identity Guard & Alarm") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.FAMILY_GUARD)
-                }
-                QuickSheetItem(Icons.Filled.PhotoLibrary, "Upload Photo / Document for Vision") {
+                Text(text = "Attach", style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, color = JarvisTextPrimary)
+                QuickSheetItem(Icons.Filled.PhotoLibrary, "Photo") {
                     showQuickToolsSheet = false
                     photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
-                QuickSheetItem(Icons.Filled.CameraAlt, "Snap Camera Photo for Chat") {
+                QuickSheetItem(Icons.Filled.AutoAwesome, "Video") {
                     showQuickToolsSheet = false
-                    cameraSnapLauncher.launch(null)
+                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                 }
-                QuickSheetItem(Icons.Filled.AutoAwesome, "App/Web Builder & Media Studio") {
+                QuickSheetItem(Icons.Filled.Queue, "File") {
                     showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.STUDIO)
+                    filePicker.launch(arrayOf("*/*"))
                 }
-                QuickSheetItem(Icons.Filled.RecordVoiceOver, "Live Agent Mode & Smart Reminders") {
+                QuickSheetItem(Icons.Filled.CameraAlt, "Camera") {
                     showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.LIVE_VOICE)
-                }
-                QuickSheetItem(Icons.Filled.Watch, "Universal Watch & Fitband Hub") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.WATCH_HUB)
-                }
-                QuickSheetItem(Icons.Filled.PhoneAndroid, "Full Phone Control & Live CameraX") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.PHONE_CONTROL)
-                }
-                QuickSheetItem(Icons.Filled.AccountBalance, "Airbnb & Bank Account Vault") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.CONNECTORS)
-                }
-                QuickSheetItem(Icons.Filled.Home, "Google Home & Smart Appliances") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.SMART_HOME)
-                }
-                QuickSheetItem(Icons.Filled.Shield, "Cybersecurity, Call & Notification Guard") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.SECURITY)
-                }
-                QuickSheetItem(Icons.Filled.Queue, "Tasks & Offline Queue (${uiState.pendingTaskCount})") {
-                    showQuickToolsSheet = false
-                    onNavigateRoute(AgentRoute.QUEUE)
+                    onNavigateRoute(AgentRoute.VISION_SCANNER)
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }

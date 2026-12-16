@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GraphicEq
@@ -198,13 +199,46 @@ fun JarvisSettingsScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            MuseSettingsGroup(header = "JARVIS") {
+                MuseNavRow(icon = Icons.Filled.Extension, iconTint = JarvisCyan,
+                    title = "Connections & Plugins",
+                    subtitle = "Apps, Wearable, Skills & Plugins",
+                    onClick = { onNavigateRoute(AgentRoute.CONNECTIONS_PLUGINS) },
+                    testTag = "settings_row_connections_plugins")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Security, iconTint = JarvisEmerald,
+                    title = "Call & Notification Guard",
+                    subtitle = "Call, SMS & notification protection",
+                    onClick = { onNavigateRoute(AgentRoute.GUARD_PANEL) },
+                    testTag = "settings_row_guard_panel")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Face, iconTint = JarvisMuseBlue,
+                    title = "Floating Robot-Head",
+                    subtitle = "Tap to start/stop floating head (overlay permission)",
+                    onClick = {
+                        if (!com.example.voice.JarvisFloatingHeadService.start(context)) {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + context.packageName)))
+                        }
+                    },
+                    testTag = "settings_row_floating")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.GraphicEq, iconTint = JarvisGold,
+                    title = "Live Voice",
+                    subtitle = "Talk live with Jarvis (Gemini key)",
+                    onClick = { onNavigateRoute(AgentRoute.LIVE_VOICE) },
+                    testTag = "settings_row_live_voice")
+            }
+        }
+
         // Group 1: Account & License
         item {
             MuseSettingsGroup(header = "ACCOUNT & LICENSE") {
                 MuseExpandableRow(
                     icon = Icons.Filled.Shield,
                     iconTint = if (licenseState.tier == JarvisLicenseTier.ADMIN) JarvisGold else JarvisMuseBlue,
-                    title = "License & Subscription",
+                    title = "License & API Keys",
                     subtitle = "${licenseState.tier.displayName} • ${licenseState.keyHint.ifBlank { "Active" }}",
                     expanded = expandedSection == "license",
                     onClick = { toggleSection("license") },
@@ -217,7 +251,7 @@ fun JarvisSettingsScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_open_admin_dashboard_button")
                         ) {
-                            Text("Open Admin Dashboard", fontWeight = FontWeight.Bold)
+                            Text("Open Owner Dashboard", fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     } else if (isOwnerAccount) {
@@ -227,7 +261,7 @@ fun JarvisSettingsScreen(
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_claim_owner_admin_button")
                         ) {
-                            Text("Claim Owner Admin License", fontWeight = FontWeight.Bold)
+                            Text("Enter Owner License Key", fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -261,7 +295,7 @@ fun JarvisSettingsScreen(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Open License & Recovery Gate", color = JarvisCyan)
+                        Text("Add license key", color = JarvisCyan)
                     }
                 }
 
@@ -270,7 +304,7 @@ fun JarvisSettingsScreen(
                     MuseNavRow(
                         icon = Icons.Filled.AdminPanelSettings,
                         iconTint = JarvisGold,
-                        title = "Admin Dashboard",
+                        title = "Owner Dashboard",
                         subtitle = "Manage users, 6-char keys, skills & logs",
                         onClick = onOpenAdminDashboard,
                         testTag = "settings_row_admin_dashboard"
@@ -285,7 +319,7 @@ fun JarvisSettingsScreen(
                 MuseExpandableRow(
                     icon = Icons.Filled.Key,
                     iconTint = JarvisCyan,
-                    title = "Multi-AI Keys (BYOK)",
+                    title = "API Keys",
                     subtitle = "${activeAiProvider.displayName} • Encrypted Android Keystore",
                     expanded = expandedSection == "ai_keys",
                     onClick = { toggleSection("ai_keys") },
@@ -392,7 +426,7 @@ fun JarvisSettingsScreen(
                 MuseExpandableRow(
                     icon = Icons.Filled.Mic,
                     iconTint = if (settings.wakeWordEnabled) JarvisEmerald else JarvisTextMuted,
-                    title = "Wake Word & Triggers",
+                    title = "Wake Word, Gestures & Edge Light",
                     subtitle = if (settings.wakeWordEnabled) "\"${settings.wakeWord}\" • Auto বাংলা/हिंदी/EN" else "Paused • Tap to configure",
                     expanded = expandedSection == "wake",
                     onClick = { toggleSection("wake") },
@@ -463,14 +497,14 @@ fun JarvisSettingsScreen(
                 MuseExpandableRow(
                     icon = Icons.Filled.Person,
                     iconTint = JarvisBrightCyan,
-                    title = "Persona & Address",
+                    title = "Soul",
                     subtitle = "Calls you \"${settings.addressName}\" • Humor ${(settings.butlerHumorLevel * 100).toInt()}%",
                     expanded = expandedSection == "persona",
                     onClick = { toggleSection("persona") },
                     testTag = "settings_row_persona"
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Sir", "Boss", "Arafat").forEach { name ->
+                        listOf("Sir", "Boss", "By my name").forEach { name ->
                             FilterChip(
                                 selected = addressDraft.equals(name, true),
                                 onClick = {
@@ -588,15 +622,6 @@ fun JarvisSettingsScreen(
                 )
                 MuseGroupDivider()
                 MuseNavRow(
-                    icon = Icons.Filled.Watch,
-                    iconTint = JarvisBrightCyan,
-                    title = "Wearable Hub",
-                    subtitle = "Connect any watch or fitband, sync vitals",
-                    onClick = { onNavigateRoute(AgentRoute.WATCH_HUB) },
-                    testTag = "settings_row_wearable"
-                )
-                MuseGroupDivider()
-                MuseNavRow(
                     icon = Icons.Filled.Security,
                     iconTint = JarvisCyan,
                     title = "Security & Call Guard",
@@ -673,7 +698,7 @@ fun JarvisSettingsScreen(
                 MuseExpandableRow(
                     icon = Icons.Filled.Palette,
                     iconTint = JarvisMuseBlue,
-                    title = "Appearance",
+                    title = "App Appearance",
                     subtitle = "${themeMode.displayName} • ${settings.avatarStyle.label} • ${settings.robotHeadShape.label} • ${settings.avatarSize.label}",
                     expanded = expandedSection == "appearance",
                     onClick = { toggleSection("appearance") },
@@ -815,7 +840,7 @@ fun JarvisSettingsScreen(
                 MuseExpandableRow(
                     icon = Icons.Filled.VerifiedUser,
                     iconTint = JarvisCyan,
-                    title = "Permissions",
+                    title = "Permission settings",
                     subtitle = "Mic ${if (micPermissionGranted) "ON" else "OFF"} • Cam ${if (cameraPermissionGranted) "ON" else "OFF"} • Alerts ${if (notificationPermissionGranted) "ON" else "OFF"}",
                     expanded = expandedSection == "permissions",
                     onClick = { toggleSection("permissions") },

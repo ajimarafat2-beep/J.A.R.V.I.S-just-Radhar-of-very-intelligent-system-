@@ -51,7 +51,10 @@ enum class AgentRoute {
     SECURITY,
     SETTINGS,
     ADMIN_DASHBOARD,
-    AGENT_BOARD
+    AGENT_BOARD,
+    HEADLINES,
+    CONNECTIONS_PLUGINS,
+    GUARD_PANEL
 }
 
 enum class MessageSender {

@@ -125,6 +125,11 @@ import com.example.ui.JarvisAdminDashboardScreen
 import com.example.ui.JarvisAuthScreen
 import com.example.ui.JarvisBluetoothScreen
 import com.example.ui.JarvisChatScreen
+import com.example.ui.JarvisGlassNav
+import com.example.ui.JarvisConnectionsPluginsScreen
+import com.example.ui.JarvisHeadlinesScreen
+import com.example.ui.JarvisGuardPanelScreen
+import com.example.ui.JarvisAgentBoardPanel
 import com.example.ui.JarvisConnectorScreen
 import com.example.ui.JarvisEdgeBorderOverlay
 import com.example.ui.JarvisFamilyGuardScreen
@@ -392,6 +397,7 @@ private fun JarvisWorkspaceApp(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var currentRoute by rememberSaveable { mutableStateOf(AgentRoute.CHAT) }
+    var tasksSegment by rememberSaveable { mutableStateOf(0) }
     var drawerSearchQuery by rememberSaveable { mutableStateOf("") }
     val isAdminUser = agentState.licenseState.tier == JarvisLicenseTier.ADMIN
     if (currentRoute == AgentRoute.ADMIN_DASHBOARD && !isAdminUser) {
@@ -671,7 +677,7 @@ private fun JarvisWorkspaceApp(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
 
-                    if (isAdminUser && matchesFilter("Admin Dashboard")) {
+                    if (isAdminUser && matchesFilter("Owner Dashboard")) {
                         DrawerNavItem(
                             label = stringResource(R.string.nav_admin_dashboard),
                             icon = Icons.Filled.AdminPanelSettings,
@@ -999,7 +1005,11 @@ private fun JarvisWorkspaceApp(
                         AgentRoute.WIFI -> "Wi-Fi"
                         AgentRoute.SECURITY -> "Security"
                         AgentRoute.SETTINGS -> "Settings"
-                        AgentRoute.ADMIN_DASHBOARD -> "Admin"
+                        AgentRoute.ADMIN_DASHBOARD -> "Premium"
+                        AgentRoute.AGENT_BOARD -> "Agent"
+                        AgentRoute.HEADLINES -> "Headlines"
+                        AgentRoute.CONNECTIONS_PLUGINS -> "Connections"
+                        AgentRoute.GUARD_PANEL -> "Guard"
                     }
 
                     Surface(
@@ -1012,7 +1022,7 @@ private fun JarvisWorkspaceApp(
                                 .statusBarsPadding()
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = if (currentRoute == AgentRoute.CHAT) Arrangement.Center else Arrangement.SpaceBetween
                         ) {
                             // Left: Circular Hamburger Button with Notification Dot
                             Box(contentAlignment = Alignment.TopEnd) {
@@ -1022,7 +1032,7 @@ private fun JarvisWorkspaceApp(
                                     shape = CircleShape,
                                     onClick = { scope.launch { drawerState.open() } },
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(if (currentRoute == AgentRoute.CHAT) 0.dp else 48.dp)
                                         .testTag("open_drawer_button")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -1097,7 +1107,7 @@ private fun JarvisWorkspaceApp(
 
                             // Right: License Tier Pill (Admin / Premium / Normal) replacing Muse's Invite button
                             val tierLabel = when (agentState.licenseState.tier) {
-                                JarvisLicenseTier.ADMIN -> "Admin"
+                                JarvisLicenseTier.ADMIN -> "Premium"
                                 JarvisLicenseTier.PREMIUM -> "Premium"
                                 JarvisLicenseTier.NORMAL -> "Normal"
                             }
@@ -1123,7 +1133,7 @@ private fun JarvisWorkspaceApp(
                                     }
                                 },
                                 modifier = Modifier
-                                    .height(44.dp)
+                                    .height(if (currentRoute == AgentRoute.CHAT) 0.dp else 44.dp)
                                     .testTag("top_license_pill")
                             ) {
                                 Box(
@@ -1142,26 +1152,14 @@ private fun JarvisWorkspaceApp(
                     }
                 },
                 bottomBar = {
-                    val showBottomTabs = currentRoute == AgentRoute.CHAT ||
-                        currentRoute == AgentRoute.LIVE_VOICE ||
-                        currentRoute == AgentRoute.WATCH_HUB ||
-                        currentRoute == AgentRoute.QUEUE ||
-                        currentRoute == AgentRoute.STUDIO
-                    if (showBottomTabs) {
-                        val voiceLive = agentState.voicePhase == VoicePhase.COMMAND_LISTENING ||
-                            agentState.voicePhase == VoicePhase.SPEAKING
-                        JarvisMuseBottomNav(
-                            currentRoute = currentRoute,
-                            pendingTaskCount = agentState.pendingTaskCount,
-                            isVoiceActive = voiceLive,
-                            onSelectRoute = { target ->
-                                if (target == AgentRoute.WATCH_HUB) {
-                                    agentViewModel.refreshWatchBluetooth()
-                                }
-                                currentRoute = target
-                            }
-                        )
-                    }
+                    JarvisGlassNav(
+                        currentRoute = currentRoute,
+                        onSelectRoute = { target ->
+                            if (target == AgentRoute.WATCH_HUB) agentViewModel.refreshWatchBluetooth()
+                            currentRoute = target
+                        },
+                        onNewChat = { agentViewModel.startNewChat(); currentRoute = AgentRoute.CHAT }
+                    )
                 }
         ) { innerPadding ->
             val screenModifier = Modifier.padding(innerPadding)
@@ -1371,7 +1369,24 @@ private fun JarvisWorkspaceApp(
                     modifier = routeContentMod
                 )
 
-                AgentRoute.QUEUE -> JarvisTaskQueueScreen(
+                AgentRoute.QUEUE -> Column(modifier = routeContentMod) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { tasksSegment = 0 }, modifier = Modifier.weight(1f)) { Text("Tasks") }
+                        OutlinedButton(onClick = { tasksSegment = 1 }, modifier = Modifier.weight(1f)) { Text("Chat List") }
+                    }
+                    if (tasksSegment == 1) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { agentViewModel.startNewChat(); currentRoute = AgentRoute.CHAT }) { Text("+ New Chat") }
+                            val firstUser = agentState.messages.firstOrNull { it.sender.name == "USER" }?.text
+                            Surface(shape = RoundedCornerShape(16.dp), onClick = { currentRoute = AgentRoute.CHAT },
+                                modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text(firstUser?.take(60) ?: "Current chat", fontWeight = FontWeight.Bold)
+                                    Text(agentState.messages.lastOrNull()?.text?.take(80) ?: "No messages yet")
+                                }
+                            }
+                        }
+                    } else JarvisTaskQueueScreen(
                     tasks = agentState.tasks,
                     metrics = agentState.taskMetrics,
                     nlpStatus = agentState.nlpStatus,
@@ -1383,8 +1398,9 @@ private fun JarvisWorkspaceApp(
                     onCancelTask = agentViewModel::cancelQueueTask,
                     onDeleteTask = agentViewModel::deleteQueueTask,
                     onClearCompleted = agentViewModel::clearCompletedTasks,
-                    modifier = routeContentMod
-                )
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                }
 
                 AgentRoute.CONNECTORS -> JarvisConnectorScreen(
                     installedApps = agentState.installedApps,
@@ -1519,6 +1535,20 @@ private fun JarvisWorkspaceApp(
                     modifier = routeContentMod
                 )
 
+                AgentRoute.AGENT_BOARD -> JarvisAgentBoardPanel(
+                    taskTitles = agentState.tasks.map { it.prompt },
+                    status = "Ready, " + agentState.settings.addressName,
+                    modifier = routeContentMod
+                )
+                AgentRoute.HEADLINES -> JarvisHeadlinesScreen(
+                    onAsk = { q -> agentViewModel.sendMessage(q); currentRoute = AgentRoute.CHAT },
+                    modifier = routeContentMod
+                )
+                AgentRoute.CONNECTIONS_PLUGINS -> JarvisConnectionsPluginsScreen(
+                    onOpenWearable = { currentRoute = AgentRoute.WATCH_HUB },
+                    modifier = routeContentMod
+                )
+                AgentRoute.GUARD_PANEL -> JarvisGuardPanelScreen(modifier = routeContentMod)
                 AgentRoute.ADMIN_DASHBOARD -> JarvisAdminDashboardScreen(
                     uiState = agentState,
                     onUpdateUserTier = agentViewModel::updateManagedUserTier,

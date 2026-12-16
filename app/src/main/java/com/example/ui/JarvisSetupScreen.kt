@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -463,11 +464,18 @@ fun JarvisSetupScreen(
 
             // Hero Orb / Morphing Visual
             item(key = "wizard_hero_visual") {
+                var dropped by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                androidx.compose.runtime.LaunchedEffect(Unit) { dropped = true }
+                val dropOffset by androidx.compose.animation.core.animateDpAsState(
+                    targetValue = if (dropped) 0.dp else (-420).dp,
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = 0.55f, stiffness = 120f), label = "splashDrop")
                 val heroSize = if (wizardStep == STEP_PERMISSIONS) 96.dp else 138.dp
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .offset(y = dropOffset)
                         .padding(top = if (wizardStep == STEP_PERMISSIONS) 2.dp else 8.dp)
                         .testTag("setup_hero_visual")
                 ) {

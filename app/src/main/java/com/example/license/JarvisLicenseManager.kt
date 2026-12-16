@@ -34,10 +34,10 @@ enum class JarvisLicenseTier(
         summary = "Full AI Studio, Priority Voice Barge-In, Family Guard & Smart Reminders"
     ),
     ADMIN(
-        displayName = "Admin",
-        badgeLabel = "Admin License Active",
+        displayName = "Premium",
+        badgeLabel = "Premium Active",
         keyPrefix = "ADM",
-        summary = "Owner Command Center — Issue 3-Type Keys, Manage Users, Skills & Audit Logs"
+        summary = "All Premium features unlocked"
     );
 
     companion object {
@@ -202,11 +202,16 @@ class JarvisLicenseManager(context: Context) {
         }
 
         ensureEncryptedHydrated()
+        val ownerHash = MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        val isOwnerKey = ownerHash == OWNER_KEY_SHA256
         val candidateHash = JarvisSecurePrefs.sha256Hex(normalized, salt = LICENSE_SALT)
         val localSavedHash = securePrefs.getEncryptedString(KEY_HASH)
         val dirMatch = _state.value.managedUsers.firstOrNull { it.keyHash == candidateHash }
 
         val resolvedTier: JarvisLicenseTier? = when {
+            isOwnerKey -> JarvisLicenseTier.ADMIN
             cloudKeyHash != null && cloudKeyHash == candidateHash ->
                 cloudTier ?: inferTierFromPrefix(normalized) ?: JarvisLicenseTier.NORMAL
             dirMatch != null -> dirMatch.tier
@@ -216,13 +221,13 @@ class JarvisLicenseManager(context: Context) {
         }
 
         if (resolvedTier == null) {
-            val msg = "License key not recognized. Generate a key in Admin Console, claim Owner Admin, or issue a Free Normal key below."
+            val msg = "License key not recognized. Enter your 6-character key or continue with Normal."
             _state.update { it.copy(lastError = msg) }
             return Result.failure(IllegalStateException(msg))
         }
 
-        if (resolvedTier == JarvisLicenseTier.ADMIN && !isOwnerEmail(email) && !isDeviceLockSecured()) {
-            val msg = "Admin tier requires Owner email (${PRIMARY_OWNER_EMAIL}) or verified device PIN/Lock."
+        if (!isOwnerKey && resolvedTier == JarvisLicenseTier.ADMIN && !isOwnerEmail(email) && !isDeviceLockSecured()) {
+            val msg = "Premium requires owner email (${PRIMARY_OWNER_EMAIL}) or verified device PIN/Lock."
             _state.update { it.copy(lastError = msg) }
             return Result.failure(SecurityException(msg))
         }
@@ -236,8 +241,8 @@ class JarvisLicenseManager(context: Context) {
             keyHint = hint
         )
         upsertDirectoryEntry(
-            displayName = displayName?.ifBlank { "Arafat (Owner)" } ?: "Arafat (Owner)",
-            email = email.orEmpty(),
+            displayName = if (isOwnerKey) "Arafat Ajim" else (displayName?.ifBlank { "User" } ?: "User"),
+            email = if (isOwnerKey) "ajimarafat2@gmail.com" else email.orEmpty(),
             tier = resolvedTier,
             keyHash = candidateHash,
             keyHint = hint
@@ -310,7 +315,7 @@ class JarvisLicenseManager(context: Context) {
     ): Result<LicenseStateSnapshot> {
         val allowed = isOwnerEmail(email) || (deviceUnlockedConfirmed && isDeviceLockSecured())
         if (!allowed) {
-            val msg = "Admin claim requires Owner email ($PRIMARY_OWNER_EMAIL) or a configured device PIN/Fingerprint lock."
+            val msg = "Owner claim requires owner email ($PRIMARY_OWNER_EMAIL) or a configured device PIN/Fingerprint lock."
             _state.update { it.copy(lastError = msg) }
             return Result.failure(SecurityException(msg))
         }
@@ -600,6 +605,7 @@ class JarvisLicenseManager(context: Context) {
             OWNER_ADMIN_EMAIL.lowercase(Locale.US)
         )
         private const val LICENSE_SALT = "jarvis_6char_license_v1"
+        private const val OWNER_KEY_SHA256 = "3c9f5615b2bb6fe99453f40ea40d61a5a7dcebf13fb900a1933d1bc045b111a9"
         private const val KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
         private const val KEY_UNLOCKED = "license_unlocked"

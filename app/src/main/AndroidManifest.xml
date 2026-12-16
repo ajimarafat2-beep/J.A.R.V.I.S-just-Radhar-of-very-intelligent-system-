@@ -4,6 +4,8 @@
 
     <!-- Network & Wi-Fi state/control permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -174,6 +176,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/jarvis_file_paths" />
         </provider>
+            <service android:name=".voice.JarvisFloatingHeadService" android:exported="false" />
     </application>
 
 </manifest>

@@ -1,7 +1,7 @@
 package com.example.agent
 
 import com.example.queue.OfflineTaskEntity
-import com.example.data.SmartSmartReminderEntity
+import com.example.data.SmartReminderEntity
 import com.example.data.isCompleted
 import com.example.data.remindAtMillis
 import com.example.data.text

@@ -37,6 +37,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.agent.JarvisAgentUiState
+import com.example.data.isCompleted
+import com.example.data.remindAtMillis
+import com.example.data.text
 import com.example.agent.JarvisBackgroundWork
 import com.example.agent.JarvisBriefingEngine
 import com.example.agent.MessageSender
@@ -567,6 +570,7 @@ fun JarvisBriefingHubScreen(
             Spacer(modifier = Modifier.height(8.dp))
             val maxTotal = totals.values.maxOrNull() ?: 0.0
             if (maxTotal > 0.0) {
+                val goldColor = JarvisGold
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -582,7 +586,7 @@ fun JarvisBriefingHubScreen(
                         }
                         val left = index * 2f * barWidth + barWidth / 2f
                         drawRect(
-                            color = JarvisGold,
+                            color = goldColor,
                             topLeft = Offset(left, size.height - barHeight),
                             size = Size(barWidth, barHeight)
                         )

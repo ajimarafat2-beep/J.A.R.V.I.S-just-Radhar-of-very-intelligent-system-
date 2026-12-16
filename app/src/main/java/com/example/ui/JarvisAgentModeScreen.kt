@@ -50,6 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.agent.AgentMessage
+import com.example.data.isCompleted
+import com.example.data.remindAtMillis
+import com.example.data.text
 import com.example.agent.JarvisAgentUiState
 import com.example.agent.MessageSender
 import com.example.agent.estimateTaskTime

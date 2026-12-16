@@ -45,6 +45,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.agent.JarvisAgentUiState
+import com.example.data.isCompleted
+import com.example.data.remindAtMillis
+import com.example.data.text
 import com.example.agent.JarvisMemoryEngine
 import com.example.agent.MemoryEntity
 import com.example.agent.MemoryStore
@@ -216,6 +219,9 @@ fun JarvisMemoryPanelScreen(
                         color = JarvisTextMuted
                     )
                 } else {
+                    val textPrimaryColor = JarvisTextPrimary
+                    val cyanColor = JarvisCyan
+                    val goldColor = JarvisGold
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -224,7 +230,7 @@ fun JarvisMemoryPanelScreen(
                     ) {
                         val topics = grouped.entries.toList()
                         val labelPaint = Paint().apply {
-                            color = JarvisTextPrimary.toArgb()
+                            color = textPrimaryColor.toArgb()
                             textSize = 30f
                             textAlign = Paint.Align.CENTER
                             isAntiAlias = true
@@ -241,7 +247,7 @@ fun JarvisMemoryPanelScreen(
                                     centerY + sin(angle) * radius
                                 )
                                 drawCircle(
-                                    color = if (i % 2 == 0) JarvisCyan else JarvisGold,
+                                    color = if (i % 2 == 0) cyanColor else goldColor,
                                     radius = 7f,
                                     center = dot
                                 )

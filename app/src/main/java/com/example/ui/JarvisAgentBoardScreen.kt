@@ -54,6 +54,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.agent.JarvisAgentUiState
+import com.example.data.isCompleted
+import com.example.data.text
 import com.example.agent.MessageSender
 import com.example.queue.OfflineTaskEntity
 import com.example.queue.TaskStatus
@@ -587,6 +589,8 @@ fun JarvisParticleOrb(
         }
         pts
     }
+    val goldColor = JarvisGold
+    val cyanColor = JarvisCyan
     Canvas(modifier = modifier.size(size)) {
         val radius = size.toPx() / 2f * 0.92f * pulse
         val cx = this.size.width / 2f
@@ -594,7 +598,7 @@ fun JarvisParticleOrb(
         val glowAlpha = if (active) 0.30f else 0.18f
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(JarvisGold.copy(alpha = glowAlpha), Color.Transparent),
+                colors = listOf(goldColor.copy(alpha = glowAlpha), Color.Transparent),
                 center = Offset(cx, cy),
                 radius = radius * 1.3f
             ),
@@ -613,7 +617,7 @@ fun JarvisParticleOrb(
             val px = cx + x * radius * spread
             val py = cy + p.second * radius * spread
             val dot = (1.5f + depth * 2.0f).dp.toPx()
-            val col = if (idx % 3 == 0) JarvisCyan else JarvisGold
+            val col = if (idx % 3 == 0) cyanColor else goldColor
             drawCircle(
                 color = col.copy(alpha = 0.25f + depth * 0.75f),
                 radius = dot,

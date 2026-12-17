@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
+        runCatching { configureAppCheck(this, intent) }
         enableEdgeToEdge()
         if (intent?.action == Intent.ACTION_ASSIST) {
             assistTriggerToken++
@@ -235,7 +235,9 @@ private fun JarvisAppRoot(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     val onboardingPrefs = remember(context) {
         context.getSharedPreferences("jarvis_onboarding", Context.MODE_PRIVATE)
     }
@@ -245,18 +247,28 @@ private fun JarvisAppRoot(
     var guestMode by rememberSaveable {
         mutableStateOf(onboardingPrefs.getBoolean("guest_mode", false))
     }
-    val currentUser by remember { Firebase.auth.authStateFlow() }
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    // Firebase may be unavailable on some devices; never crash launch for it.
+    val authFlow = remember {
+        runCatching { Firebase.auth.authStateFlow() }.getOrNull()
+            ?: kotlinx.coroutines.flow.flowOf<FirebaseUser?>(null)
+    }
+    val currentUser by authFlow.collectAsStateWithLifecycle(
+        initialValue = runCatching { Firebase.auth.currentUser }.getOrNull()
+    )
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(setupCompleted) {
+        if (!setupCompleted) return@LaunchedEffect
         kotlinx.coroutines.delay(150L)
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {},
-            onUnauthenticated = {},
-            scope = scope
-        )
+        val cm = credentialManager ?: return@LaunchedEffect
+        runCatching {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = cm,
+                onAuthSuccess = {},
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     when {
@@ -341,8 +353,9 @@ private fun JarvisAppRoot(
                     onSelectOrbSize = onSelectOrbSize,
                     onReopenSetup = { setupCompleted = false },
                     onSignOut = {
-                        signOut(
-                            credentialManager = credentialManager,
+                        val cm = credentialManager
+                        if (cm != null) signOut(
+                            credentialManager = cm,
                             scope = scope,
                             onBeforeSignOut = {},
                             onSignOutComplete = {}

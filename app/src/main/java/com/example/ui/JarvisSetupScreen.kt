@@ -155,7 +155,7 @@ fun JarvisSetupScreen(
     val isInPreview = LocalInspectionMode.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settingsRepo = remember(context, isInPreview) {
-        if (isInPreview) null else JarvisSettingsRepository(context)
+        if (isInPreview) null else runCatching { JarvisSettingsRepository(context) }.getOrNull()
     }
     val initialAddress = remember(settingsRepo) {
         settingsRepo?.settings?.value?.addressName ?: "Sir"

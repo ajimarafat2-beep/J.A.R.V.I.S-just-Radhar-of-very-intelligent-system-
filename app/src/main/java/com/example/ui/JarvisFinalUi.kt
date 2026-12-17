@@ -38,7 +38,7 @@ private val Cobalt = Color(0xFF2B49A3)
 
 private data class GlassTab(val route: AgentRoute?, val icon: ImageVector, val label: String)
 
-/** Style #3 glassy navigation: black glass pill, raised teal active circle. Never hides. */
+/** Transparent glass expanding-pill nav: inactive icon only, active cobalt pill icon+label. Never hides. */
 @Composable
 fun JarvisGlassNav(
     currentRoute: AgentRoute,
@@ -53,21 +53,29 @@ fun JarvisGlassNav(
         GlassTab(AgentRoute.QUEUE, Icons.Filled.CheckCircle, "Tasks"),
         GlassTab(AgentRoute.SETTINGS, Icons.Filled.Settings, "Settings")
     )
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
     Box(modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center) {
-        Surface(color = GlassBlack, shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth().height(64.dp)) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 8.dp),
+        Surface(color = if (dark) Color(0x751A1A20) else Color(0xBFFFFFFF),
+            shape = RoundedCornerShape(16.dp), shadowElevation = 10.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp,
+                if (dark) Color(0x4DFFFFFF) else Color(0x33000000)),
+            modifier = Modifier.fillMaxWidth().height(68.dp)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 11.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { tab ->
                     val selected = tab.route != null && tab.route == currentRoute
-                    val size by animateDpAsState(if (selected) 52.dp else 44.dp, label = "navSize")
-                    val bg by animateColorAsState(if (selected) GlassTeal else Color.Transparent, label = "navBg")
-                    Box(Modifier.size(size).offset(y = if (selected) (-10).dp else 0.dp)
-                        .clip(CircleShape).background(bg)
-                        .clickable { if (tab.route == null) onNewChat() else onSelectRoute(tab.route) },
-                        contentAlignment = Alignment.Center) {
-                        Icon(tab.icon, tab.label, tint = Color.White, modifier = Modifier.size(24.dp))
+                    val bg by animateColorAsState(if (selected) Cobalt else Color.Transparent, label = "navBg")
+                    Row(Modifier.height(46.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+                        .clickable { if (tab.route == null) onNewChat() else onSelectRoute(tab.route) }
+                        .padding(horizontal = if (selected) 14.dp else 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        Icon(tab.icon, tab.label,
+                            tint = if (selected) Color.White else if (dark) Color.White else Color.Black,
+                            modifier = Modifier.size(26.dp))
+                        if (selected) Text(tab.label, color = Color.White,
+                            fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }

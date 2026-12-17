@@ -54,7 +54,13 @@ enum class AgentRoute {
     AGENT_BOARD,
     HEADLINES,
     CONNECTIONS_PLUGINS,
-    GUARD_PANEL
+    GUARD_PANEL,
+    SECURE_STORAGE,
+    WALLET,
+    DEVICES,
+    MESSAGING,
+    BROWSER_SETTINGS,
+    DATA_CONTROLS
 }
 
 enum class MessageSender {

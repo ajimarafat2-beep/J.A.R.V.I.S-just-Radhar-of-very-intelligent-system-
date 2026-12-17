@@ -77,6 +77,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -200,7 +201,32 @@ fun JarvisSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            MuseSettingsGroup(header = "JARVIS") {
+            Column(horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                JarvisRobotHeader("Settings")
+                Box(Modifier.size(84.dp).clip(CircleShape).background(JarvisSurface),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Person, "Your photo", modifier = Modifier.size(44.dp),
+                        tint = JarvisTextMuted)
+                }
+                Text(settings.addressName.ifBlank { "Your account" }, fontWeight = FontWeight.Bold)
+                Text("Your photo — the one you gave when creating your account",
+                    style = MaterialTheme.typography.bodySmall, color = JarvisTextMuted)
+                Surface(shape = RoundedCornerShape(20.dp), color = JarvisSurface,
+                    modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (licenseState.tier == JarvisLicenseTier.NORMAL) "Normal plan" else "Premium plan",
+                                fontWeight = FontWeight.Bold)
+                            Text("Manage in License & API Keys", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(onClick = { toggleSection("license") }) { Text("Upgrade") }
+                    }
+                }
+            }
+        }
+        item {
+            MuseSettingsGroup(header = "CONNECTIONS") {
                 MuseNavRow(icon = Icons.Filled.Extension, iconTint = JarvisCyan,
                     title = "Connections & Plugins",
                     subtitle = "Apps, Wearable, Skills & Plugins",
@@ -229,6 +255,41 @@ fun JarvisSettingsScreen(
                     subtitle = "Talk live with Jarvis (Gemini key)",
                     onClick = { onNavigateRoute(AgentRoute.LIVE_VOICE) },
                     testTag = "settings_row_live_voice")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Extension, iconTint = JarvisCyan,
+                    title = "Connectors", subtitle = "Gmail, Spotify, Figma, Canva & more",
+                    onClick = { onNavigateRoute(AgentRoute.CONNECTORS) },
+                    testTag = "settings_row_connectors")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Lock, iconTint = JarvisEmerald,
+                    title = "Secure Storage", subtitle = "Passwords on this phone only",
+                    onClick = { onNavigateRoute(AgentRoute.SECURE_STORAGE) },
+                    testTag = "settings_row_secure_storage")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Watch, iconTint = JarvisMuseBlue,
+                    title = "Devices & Wearable", subtitle = "This phone, watch & Bluetooth",
+                    onClick = { onNavigateRoute(AgentRoute.DEVICES) },
+                    testTag = "settings_row_devices")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Person, iconTint = JarvisGold,
+                    title = "Wallet", subtitle = "Payments & license plan",
+                    onClick = { onNavigateRoute(AgentRoute.WALLET) },
+                    testTag = "settings_row_wallet")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.GraphicEq, iconTint = JarvisCyan,
+                    title = "Messaging Channels", subtitle = "WhatsApp, Telegram, Messenger",
+                    onClick = { onNavigateRoute(AgentRoute.MESSAGING) },
+                    testTag = "settings_row_messaging")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Extension, iconTint = JarvisEmerald,
+                    title = "Browser", subtitle = "Web search & link permissions",
+                    onClick = { onNavigateRoute(AgentRoute.BROWSER_SETTINGS) },
+                    testTag = "settings_row_browser")
+                MuseGroupDivider()
+                MuseNavRow(icon = Icons.Filled.Storage, iconTint = JarvisMuseBlue,
+                    title = "Today Headlines", subtitle = "Morning briefing & live news",
+                    onClick = { onNavigateRoute(AgentRoute.HEADLINES) },
+                    testTag = "settings_row_headlines")
             }
         }
 
@@ -252,16 +313,6 @@ fun JarvisSettingsScreen(
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_open_admin_dashboard_button")
                         ) {
                             Text("Open Owner Dashboard", fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    } else if (isOwnerAccount) {
-                        Button(
-                            onClick = onClaimOwnerAdmin,
-                            colors = ButtonDefaults.buttonColors(containerColor = JarvisGold, contentColor = JarvisNavy),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_claim_owner_admin_button")
-                        ) {
-                            Text("Enter Owner License Key", fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -315,7 +366,7 @@ fun JarvisSettingsScreen(
 
         // Group 2: Intelligence, Voice & Memory
         item {
-            MuseSettingsGroup(header = "AI, VOICE & PERSONA") {
+            MuseSettingsGroup(header = "JARVIS BRAIN") {
                 MuseExpandableRow(
                     icon = Icons.Filled.Key,
                     iconTint = JarvisCyan,
@@ -611,11 +662,11 @@ fun JarvisSettingsScreen(
 
         // Group 3: Guard, Wearable & Offline
         item {
-            MuseSettingsGroup(header = "GUARD, HARDWARE & OFFLINE") {
+            MuseSettingsGroup(header = "PHONE & PERMISSIONS") {
                 MuseNavRow(
                     icon = Icons.Filled.Face,
                     iconTint = JarvisEmerald,
-                    title = "Family Identity Guard",
+                    title = "Face Activation & Family Guard",
                     subtitle = if (settings.alarmGuardArmed) "Alarm Guard Armed • Manage members" else "Enroll family faces & alarm rules",
                     onClick = { onNavigateRoute(AgentRoute.FAMILY_GUARD) },
                     testTag = "settings_row_family_guard"
@@ -644,7 +695,7 @@ fun JarvisSettingsScreen(
 
         // Group 4: Privacy, App Lock, Appearance & Permissions
         item {
-            MuseSettingsGroup(header = "PRIVACY, APPEARANCE & LOCK") {
+            MuseSettingsGroup(header = "APPEARANCE") {
                 MuseExpandableRow(
                     icon = Icons.Filled.PrivacyTip,
                     iconTint = JarvisEmerald,
@@ -877,7 +928,7 @@ fun JarvisSettingsScreen(
 
         // Group 5: Data Controls, Help & Sign Out
         item {
-            MuseSettingsGroup(header = "DATA & SUPPORT") {
+            MuseSettingsGroup(header = "DATA & HELP") {
                 MuseExpandableRow(
                     icon = Icons.Filled.Storage,
                     iconTint = JarvisTextPrimary,

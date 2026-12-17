@@ -131,6 +131,12 @@ import com.example.ui.JarvisHeadlinesScreen
 import com.example.ui.JarvisGuardPanelScreen
 import com.example.ui.JarvisAgentBoardPanel
 import com.example.ui.JarvisConnectorScreen
+import com.example.ui.JarvisSecureStorageScreen
+import com.example.ui.JarvisWalletScreen
+import com.example.ui.JarvisDevicesScreen
+import com.example.ui.JarvisMessagingScreen
+import com.example.ui.JarvisBrowserSettingsScreen
+import com.example.ui.JarvisDataControlsScreen
 import com.example.ui.JarvisEdgeBorderOverlay
 import com.example.ui.JarvisFamilyGuardScreen
 import com.example.ui.JarvisHologramOrb
@@ -376,7 +382,7 @@ private fun JarvisWorkspaceApp(
             userDisplayName = currentUser?.displayName,
             onActivateWithKey = agentViewModel::activateLicenseWithKey,
             onActivateFreeNormal = agentViewModel::activateFreeNormalLicense,
-            onClaimOwnerAdmin = agentViewModel::claimOwnerAdminLicense,
+            onClaimOwnerAdmin = {},
             onSignOut = onSignOut
         )
         return
@@ -994,13 +1000,13 @@ private fun JarvisWorkspaceApp(
                     val routeSubtitle = when (currentRoute) {
                         AgentRoute.CHAT, AgentRoute.LIVE_VOICE -> null
                         AgentRoute.WATCH_HUB -> "Wearable"
-                        AgentRoute.FAMILY_GUARD -> "Family Guard"
+                        AgentRoute.FAMILY_GUARD -> "Face Activation & Family Guard"
                         AgentRoute.VISION_SCANNER -> "Vision"
                         AgentRoute.STUDIO -> "Library"
                         AgentRoute.PHONE_CONTROL -> "Phone"
                         AgentRoute.SMART_HOME -> "Home"
                         AgentRoute.QUEUE -> "Tasks"
-                        AgentRoute.CONNECTORS -> "Vault"
+                        AgentRoute.CONNECTORS -> "Connectors"
                         AgentRoute.BLUETOOTH -> "Bluetooth"
                         AgentRoute.WIFI -> "Wi-Fi"
                         AgentRoute.SECURITY -> "Security"
@@ -1010,6 +1016,12 @@ private fun JarvisWorkspaceApp(
                         AgentRoute.HEADLINES -> "Headlines"
                         AgentRoute.CONNECTIONS_PLUGINS -> "Connections"
                         AgentRoute.GUARD_PANEL -> "Guard"
+                        AgentRoute.SECURE_STORAGE -> "Secure Storage"
+                        AgentRoute.WALLET -> "Wallet"
+                        AgentRoute.DEVICES -> "Devices"
+                        AgentRoute.MESSAGING -> "Messaging"
+                        AgentRoute.BROWSER_SETTINGS -> "Browser"
+                        AgentRoute.DATA_CONTROLS -> "Data Controls"
                     }
 
                     Surface(
@@ -1522,10 +1534,7 @@ private fun JarvisWorkspaceApp(
                     onToggleAppLock = agentViewModel::toggleAppLock,
                     onToggleOfflineIsolation = agentViewModel::setOfflineIsolationMode,
                     onActivateLicenseKey = agentViewModel::activateLicenseWithKey,
-                    onClaimOwnerAdmin = {
-                        agentViewModel.claimOwnerAdminLicense(true)
-                        currentRoute = AgentRoute.ADMIN_DASHBOARD
-                    },
+                    onClaimOwnerAdmin = {},
                     onOpenAdminDashboard = { currentRoute = AgentRoute.ADMIN_DASHBOARD },
                     onOpenLicenseGate = agentViewModel::reopenLicenseGate,
                     onClearChat = agentViewModel::startNewChat,
@@ -1549,6 +1558,12 @@ private fun JarvisWorkspaceApp(
                     modifier = routeContentMod
                 )
                 AgentRoute.GUARD_PANEL -> JarvisGuardPanelScreen(modifier = routeContentMod)
+                AgentRoute.SECURE_STORAGE -> JarvisSecureStorageScreen(modifier = routeContentMod)
+                AgentRoute.WALLET -> JarvisWalletScreen(modifier = routeContentMod)
+                AgentRoute.DEVICES -> JarvisDevicesScreen(onOpenWearable = { currentRoute = AgentRoute.WATCH_HUB }, modifier = routeContentMod)
+                AgentRoute.MESSAGING -> JarvisMessagingScreen(modifier = routeContentMod)
+                AgentRoute.BROWSER_SETTINGS -> JarvisBrowserSettingsScreen(modifier = routeContentMod)
+                AgentRoute.DATA_CONTROLS -> JarvisDataControlsScreen(onClearChat = agentViewModel::startNewChat, onResetDefaults = agentViewModel::resetSettings, modifier = routeContentMod)
                 AgentRoute.ADMIN_DASHBOARD -> JarvisAdminDashboardScreen(
                     uiState = agentState,
                     onUpdateUserTier = agentViewModel::updateManagedUserTier,
